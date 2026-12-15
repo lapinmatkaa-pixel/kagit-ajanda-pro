@@ -1,13 +1,14 @@
 /* Kağıt Ajanda Pro — Service Worker
- * Uygulama kabuğunu önbelleğe alır; tüm istekler önce önbellekten yanıtlanır.
- * Böylece ajanda internet olmadan %100 çalışır.
+ * • Uygulama kabuğu: önbellek öncelikli (cache-first) → internet olmadan %100 çalışır.
+ * • Open-Meteo API istekleri: ağ öncelikli, ağ yoksa önbellekten yanıt (network-first + cache-fallback).
  */
-const CACHE_NAME = 'kagit-ajanda-pro-v4';
+const CACHE_NAME = 'kagit-ajanda-pro-v5';
 const APP_SHELL = [
   './',
   './index.html',
   './css/style.css',
   './js/db.js',
+  './js/weather.js',
   './js/app.js',
   './manifest.json',
   './icons/favicon.svg',
@@ -16,6 +17,8 @@ const APP_SHELL = [
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png'
 ];
+
+const WEATHER_API_HOSTS = ['api.open-meteo.com', 'geocoding-api.open-meteo.com'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -41,11 +44,49 @@ self.addEventListener('message', (event) => {
   }
 });
 
+/** Open-Meteo: önce ağ; başarısızsa önbellekteki son yanıtı "_offlineCache" işaretiyle ver. */
+async function weatherNetworkFirst(request) {
+  const cache = await caches.open(CACHE_NAME);
+  try {
+    const fresh = await fetch(request);
+    if (fresh && fresh.ok) {
+      cache.put(request, fresh.clone()).catch(() => {});
+    }
+    return fresh;
+  } catch (error) {
+    const cached = await cache.match(request);
+    if (cached) {
+      try {
+        const data = await cached.json();
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          data._offlineCache = true;
+          return new Response(JSON.stringify(data), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json; charset=utf-8' }
+          });
+        }
+      } catch (parseError) { /* bozuk önbellek kaydı aşağıda ham haliyle döner */ }
+      return cached;
+    }
+    return new Response(JSON.stringify({ error: 'offline', message: 'Hava durumu servisine ulaşılamadı.' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' }
+    });
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+
+  // Open-Meteo API istekleri: network-first + cache-fallback.
+  if (WEATHER_API_HOSTS.includes(url.hostname)) {
+    event.respondWith(weatherNetworkFirst(request));
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   // Sayfa gezinmeleri: her zaman önbellekteki uygulama kabuğunu ver.

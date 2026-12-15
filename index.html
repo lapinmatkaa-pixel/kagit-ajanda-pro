@@ -56,6 +56,11 @@
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"/><path d="M8 7.5h7M8 11h5"/></symbol>
     <symbol id="i-eraser-off" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M9 4h8l4 4-4 4M5 15l7-7"/><path d="M8 20h11"/></symbol>
     <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-cloud-sun" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M3.8 12.2l1-1"/><path d="M9 20h9a3.5 3.5 0 0 0 .6-6.95A5 5 0 0 0 9.6 11.7 4 4 0 0 0 9 20Z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></symbol>
+    <symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 3s6 6.4 6 10.5a6 6 0 0 1-12 0C6 9.4 12 3 12 3Z"/></symbol>
+    <symbol id="i-wind" viewBox="0 0 24 24"><path d="M3 8h10a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h8"/></symbol>
   </svg>
 
   <!-- Açılış ekranı -->
@@ -79,6 +84,10 @@
         </div>
       </div>
       <div class="top-actions" role="toolbar" aria-label="Hızlı işlemler">
+        <button class="top-btn top-weather" id="btn-weather" type="button" title="Hava Durumu (14 Gün)" aria-label="Hava durumu, 14 günlük tahmin">
+          <svg class="icon" aria-hidden="true"><use href="#i-cloud-sun"></use></svg>
+          <span class="top-btn-label">Hava</span>
+        </button>
         <button class="top-btn top-search" id="btn-search" type="button" title="Ajandada ara (Ctrl+K)" aria-label="Ajandada ara">
           <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
           <span class="top-btn-label">Ara</span>
