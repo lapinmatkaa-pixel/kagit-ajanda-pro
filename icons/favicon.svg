@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#36594a"/>
+      <stop offset="1" stop-color="#1a3127"/>
+    </linearGradient>
+    <linearGradient id="pg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdf7e8"/>
+      <stop offset="1" stop-color="#efe2c4"/>
+    </linearGradient>
+    <linearGradient id="pen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c9933f"/>
+      <stop offset=".5" stop-color="#f1c36d"/>
+      <stop offset="1" stop-color="#b68130"/>
+    </linearGradient>
+    <filter id="sh" x="-35%" y="-35%" width="170%" height="170%">
+      <feDropShadow dx="0" dy="12" stdDeviation="13" flood-color="#07130d" flood-opacity=".45"/>
+    </filter>
+    <clipPath id="round"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#round)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    
+  <circle cx="432" cy="64" r="150" fill="#ffffff" opacity=".045"/>
+  <circle cx="52" cy="478" r="170" fill="#000000" opacity=".14"/>
+
+  </g>
+  
+  <g id="motif">
+    <g transform="rotate(45 400 370)">
+      <rect x="390" y="268" width="24" height="196" rx="11" fill="url(#pen)"/>
+      <rect x="390" y="268" width="24" height="34" rx="11" fill="#f7d68f"/>
+      <rect x="390" y="294" width="24" height="7" fill="#8d6425"/>
+      <rect x="390" y="386" width="24" height="20" fill="#2a3b32"/>
+      <path d="M390 406 h24 l-12 44 z" fill="#f4e8d0"/>
+      <path d="M393 441 h18 l-9 15 z" fill="#252b28"/>
+    </g>
+    <g filter="url(#sh)">
+      <rect x="112" y="92" width="272" height="324" rx="24" fill="url(#pg)"/>
+    </g>
+    <path d="M112 116 a24 24 0 0 1 24 -24 h30 v324 h-30 a24 24 0 0 1 -24 -24 z" fill="#bf4d34"/>
+    <rect x="148" y="92" width="18" height="324" fill="#9e3a27" opacity=".45"/>
+    <circle cx="139" cy="140" r="8" fill="#f6ead2" opacity=".8"/>
+    <circle cx="139" cy="256" r="8" fill="#f6ead2" opacity=".8"/>
+    <circle cx="139" cy="372" r="8" fill="#f6ead2" opacity=".8"/>
+    <rect x="186" y="128" width="56" height="9" rx="4.5" fill="#c0563d"/>
+    <rect x="186" y="149" width="118" height="18" rx="9" fill="#2f4439"/>
+    <path d="M322 92 h38 v154 l-19 -18 l-19 18 z" fill="#c8573c"/>
+    <path d="M322 92 h38 v18 h-38 z" fill="#a9442d" opacity=".55"/>
+    <circle cx="197" cy="208" r="11" fill="#c0563d"/>
+    <rect x="220" y="200" width="92" height="12" rx="6" fill="#45554c" opacity=".82"/>
+    <rect x="220" y="218" width="58" height="8" rx="4" fill="#b9a98b"/>
+    <circle cx="197" cy="254" r="11" fill="#2f6f73"/>
+    <rect x="220" y="246" width="78" height="12" rx="6" fill="#45554c" opacity=".82"/>
+    <rect x="220" y="264" width="68" height="8" rx="4" fill="#b9a98b"/>
+    <circle cx="197" cy="300" r="11" fill="#d9c8a5"/>
+    <rect x="220" y="292" width="86" height="12" rx="6" fill="#45554c" opacity=".82"/>
+    <rect x="220" y="310" width="46" height="8" rx="4" fill="#b9a98b"/>
+    <rect x="186" y="346" width="54" height="24" rx="12" fill="#2f6f73" opacity=".9"/>
+    <rect x="248" y="346" width="48" height="24" rx="12" fill="#c0563d" opacity=".9"/>
+    <rect x="304" y="346" width="14" height="24" rx="7" fill="#d9c8a5"/>
+  </g>
+
+</svg>

@@ -1,0 +1,59 @@
+{
+  "id": "./",
+  "name": "Kağıt Ajanda Pro",
+  "short_name": "Kağıt Ajanda",
+  "description": "Tamamen çevrimdışı çalışan, kağıt dokulu kişisel ajanda: günlük plan, haftalık bakış, aylık takvim, görevler, notlar ve yedekleme.",
+  "lang": "tr",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#1b2c25",
+  "theme_color": "#1b2c25",
+  "categories": ["productivity", "lifestyle"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Günlük Sayfa",
+      "short_name": "Günlük",
+      "url": "./?view=day"
+    },
+    {
+      "name": "Haftalık Bakış",
+      "short_name": "Haftalık",
+      "url": "./?view=week"
+    },
+    {
+      "name": "Aylık Takvim",
+      "short_name": "Aylık",
+      "url": "./?view=month"
+    }
+  ]
+}

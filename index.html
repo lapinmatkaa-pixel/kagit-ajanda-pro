@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="ivory">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Kağıt Ajanda Pro: tamamen çevrimdışı çalışan, kağıt dokulu kişisel ajanda. Günlük plan, haftalık bakış, aylık takvim, görevler, notlar ve yedekleme.">
+  <meta name="theme-color" content="#1b2c25">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kağıt Ajanda">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Kağıt Ajanda Pro — Çevrimdışı Kişisel Ajanda</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    /* Tema parlamasını önlemek için ilk boyamadan önce kayıtlı temayı uygula. */
+    try {
+      var saved = JSON.parse(localStorage.getItem('kagit-ajanda-pro:state') || 'null');
+      var theme = saved && saved.settings && saved.settings.theme;
+      if (theme === 'ivory' || theme === 'dot' || theme === 'night') {
+        document.documentElement.dataset.theme = theme;
+      }
+    } catch (e) { /* localStorage kapalıysa varsayılan tema kullanılır */ }
+  </script>
+</head>
+<body>
+  <!-- Çevrimiçi SVG ikon kütüphanesi -->
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></symbol>
+    <symbol id="i-backup" viewBox="0 0 24 24"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z"/><path d="M4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8V4h10v4"/><rect x="4" y="8" width="16" height="9" rx="2"/><path d="M7 14h10v6H7z"/><path d="M17 11h.01"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.5a1.8 1.8 0 0 0 0-3.6H13a2 2 0 0 1 0-4h3.5A4.5 4.5 0 0 0 21 8.9C21 5.6 17 3 12 3Z"/><path d="M7.5 10.5h.01M9.5 7h.01M14 6.6h.01M17.5 9h.01"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m13.5 7.5 3 3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 0 10h-2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 11V4h7l10 10-7 7L3 11Z"/><circle cx="7.5" cy="8.5" r="1.2"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M3 14h18M8.5 9v12M15 9v12"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></symbol>
+    <symbol id="i-dotgrid" viewBox="0 0 24 24"><circle cx="6" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="6" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="18" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"/><path d="M8 7.5h7M8 11h5"/></symbol>
+    <symbol id="i-eraser-off" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M9 4h8l4 4-4 4M5 15l7-7"/><path d="M8 20h11"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+  </svg>
+
+  <!-- Açılış ekranı -->
+  <div id="loader" class="loader" role="status" aria-live="polite">
+    <div class="loader-book">
+      <div class="loader-seal">KA</div>
+      <p class="loader-title">Kağıt Ajanda <em>Pro</em></p>
+      <p class="loader-sub">Ajandan açılıyor…</p>
+      <div class="loader-line"><span></span></div>
+    </div>
+  </div>
+
+  <!-- Uygulama kabuğu -->
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-seal" aria-hidden="true"><span>KA</span></div>
+        <div class="brand-text">
+          <h1>Kağıt Ajanda <em>Pro</em></h1>
+          <p id="brand-date">Çevrimdışı kişisel ajandan</p>
+        </div>
+      </div>
+      <div class="top-actions" role="toolbar" aria-label="Hızlı işlemler">
+        <button class="top-btn top-search" id="btn-search" type="button" title="Ajandada ara (Ctrl+K)" aria-label="Ajandada ara">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <span class="top-btn-label">Ara</span>
+          <kbd class="top-kbd">Ctrl K</kbd>
+        </button>
+        <button class="top-btn" id="btn-backup" type="button" title="Yedekleme ve veri" aria-label="Yedekleme ve veri">
+          <svg class="icon" aria-hidden="true"><use href="#i-backup"></use></svg>
+          <span class="top-btn-label">Yedek</span>
+        </button>
+        <button class="top-btn" id="btn-print" type="button" title="Yazdır veya PDF kaydet" aria-label="Yazdır veya PDF kaydet">
+          <svg class="icon" aria-hidden="true"><use href="#i-print"></use></svg>
+          <span class="top-btn-label">Yazdır</span>
+        </button>
+        <button class="top-btn top-theme" id="btn-theme" type="button" title="Görünüm ve tema" aria-label="Görünüm ve tema seç">
+          <span class="theme-swatch" aria-hidden="true"></span>
+          <span class="top-btn-label" id="theme-btn-label">Klasik Defter</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="notebook">
+      <aside class="bookmark-nav" aria-label="Ajanda bölümleri">
+        <span class="nav-kicker" aria-hidden="true">Bölümler</span>
+        <nav class="bookmarks" aria-label="Ajanda görünümleri">
+          <button class="bookmark bookmark-day is-active" type="button" data-nav="day" aria-current="page">
+            <svg class="icon" aria-hidden="true"><use href="#i-sun"></use></svg>
+            <span class="bookmark-label">Günlük</span>
+          </button>
+          <button class="bookmark bookmark-week" type="button" data-nav="week">
+            <svg class="icon" aria-hidden="true"><use href="#i-columns"></use></svg>
+            <span class="bookmark-label">Haftalık</span>
+          </button>
+          <button class="bookmark bookmark-month" type="button" data-nav="month">
+            <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+            <span class="bookmark-label">Aylık</span>
+          </button>
+        </nav>
+        <div class="nav-legend" aria-hidden="true">
+          <span class="nav-legend-title">BuJo İşaretleri</span>
+          <ul>
+            <li><b>•</b><span>Açık görev</span></li>
+            <li><b>×</b><span>Tamamlandı</span></li>
+            <li><b>›</b><span>Ertelendi</span></li>
+            <li><b>–</b><span>İptal edildi</span></li>
+          </ul>
+        </div>
+      </aside>
+
+      <main class="book-page" id="book-page">
+        <section class="view" id="view-day" data-view="day" aria-label="Günlük sayfa"></section>
+        <section class="view" id="view-week" data-view="week" aria-label="Haftalık bakış" hidden></section>
+        <section class="view" id="view-month" data-view="month" aria-label="Aylık takvim ve hedefler" hidden></section>
+      </main>
+    </div>
+
+    <footer class="statusline" aria-label="Kayıt durumu">
+      <div class="status-left">
+        <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+        <span id="save-status" role="status" aria-live="polite">Tüm değişiklikler kaydedildi</span>
+      </div>
+      <div class="status-right">
+        <span id="storage-status">Yerel depolama hazır</span>
+        <span class="status-sep" aria-hidden="true">•</span>
+        <span>Veriler yalnızca bu cihazda</span>
+        <span class="status-sep status-sep-optional" aria-hidden="true">•</span>
+        <span class="status-optional">Çevrimdışı kullanıma hazır</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal ve bildirim katmanları -->
+  <div id="modal-root" class="modal-root" hidden></div>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>
+  <input type="file" id="import-file" accept="application/json,.json" hidden>
+
+  <!-- Yazdırma sayfası (ekranda gizli, @media print içinde görünür) -->
+  <div id="print-root" class="print-root" aria-hidden="true"></div>
+
+  <noscript>
+    <div class="noscript">
+      <h2>JavaScript gerekli</h2>
+      <p>Kağıt Ajanda Pro’yu kullanmak için tarayıcında JavaScript’i etkinleştir.</p>
+    </div>
+  </noscript>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
