@@ -11,6 +11,15 @@
 export const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
 export const GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 export const FORECAST_DAYS = 14;
+/** Varsayılan konum: Lahti, Finlandiya. */
+export const DEFAULT_LOCATION = Object.freeze({
+  name: 'Lahti',
+  admin1: 'Päijät-Häme',
+  country: 'Finlandiya',
+  latitude: 60.9827,
+  longitude: 25.6612,
+  source: 'city'
+});
 export const LOCATION_KEY = 'kagit-ajanda-pro:weather:location';
 export const WEATHER_CACHE_KEY = 'kagit-ajanda-pro:weather:cache';
 export const WEATHER_CACHE_VERSION = 1;
@@ -195,9 +204,9 @@ export function saveLocation(location) {
   return clean;
 }
 
-/** Kayıtlı konumu döndürür; yoksa veya bozuksa null. */
+/** Kayıtlı konumu döndürür; kayıt yoksa veya bozuksa varsayılan Lahti konumunu verir. */
 export function loadSavedLocation() {
-  return cleanLocation(readJsonStorage(LOCATION_KEY));
+  return cleanLocation(readJsonStorage(LOCATION_KEY)) || cleanLocation(DEFAULT_LOCATION);
 }
 
 export function clearSavedLocation() {

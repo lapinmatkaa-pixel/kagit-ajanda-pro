@@ -5914,7 +5914,7 @@ html[data-theme="night"] {
 
 @media (max-width: 1040px) {
   .day-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .day-side {
@@ -6028,7 +6028,7 @@ html[data-theme="night"] {
   .top-actions {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 7px;
   }
 
@@ -6716,3 +6716,918 @@ html[data-theme="night"] {
   }
 }
 
+/* ── 8. Almanak & Hava gömülü görünümler ─────────────────── */
+
+html[data-theme="ivory"] {
+  --alm-fi: #2f5f8a;
+  --alm-fi-soft: rgba(47, 95, 138, .11);
+  --alm-fi-border: rgba(47, 95, 138, .28);
+  --alm-tr: #a8412c;
+  --alm-tr-soft: rgba(168, 65, 44, .10);
+  --alm-tr-border: rgba(168, 65, 44, .26);
+  --alm-on: #ffffff;
+}
+
+html[data-theme="dot"] {
+  --alm-fi: #246b7a;
+  --alm-fi-soft: rgba(36, 107, 122, .11);
+  --alm-fi-border: rgba(36, 107, 122, .28);
+  --alm-tr: #a8432d;
+  --alm-tr-soft: rgba(168, 67, 45, .10);
+  --alm-tr-border: rgba(168, 67, 45, .26);
+  --alm-on: #ffffff;
+}
+
+html[data-theme="night"] {
+  --alm-fi: #7ea6cf;
+  --alm-fi-soft: rgba(126, 166, 207, .14);
+  --alm-fi-border: rgba(126, 166, 207, .34);
+  --alm-tr: #e07862;
+  --alm-tr-soft: rgba(224, 120, 98, .13);
+  --alm-tr-border: rgba(224, 120, 98, .32);
+  --alm-on: #10151b;
+}
+
+.marker-alm-fi { background: var(--alm-fi); }
+.marker-alm-tr { background: var(--alm-tr); }
+
+.alm-slot {
+  min-width: 0;
+  margin: 0 0 16px;
+}
+
+.alm-strip {
+  min-width: 0;
+  max-width: 100%;
+  padding: 14px 16px 14px;
+  overflow: hidden;
+  background:
+    linear-gradient(135deg, var(--alm-fi-soft) 0%, transparent 38%, transparent 62%, var(--alm-tr-soft) 100%),
+    var(--card);
+}
+
+.alm-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(240px, .9fr);
+  align-items: start;
+  gap: 14px 18px;
+  min-width: 0;
+}
+
+.alm-almanac {
+  min-width: 0;
+}
+
+.alm-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.alm-mark {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  border: 1px solid var(--card-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.alm-mark .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.alm-head .overline {
+  margin: 0 0 1px;
+}
+
+.alm-date {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-soft);
+}
+
+.alm-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+  min-width: 0;
+}
+
+.alm-badge {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 9px 5px 5px;
+  border-radius: 11px;
+  border: 1px solid var(--card-border);
+  background: var(--card-strong);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.alm-badge-fi {
+  border-color: var(--alm-fi-border);
+  background: var(--alm-fi-soft);
+}
+
+.alm-badge-tr {
+  border-color: var(--alm-tr-border);
+  background: var(--alm-tr-soft);
+}
+
+.alm-cc {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 25px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--alm-fi);
+  color: var(--alm-on);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .05em;
+  line-height: 1.35;
+}
+
+.alm-badge-tr .alm-cc {
+  background: var(--alm-tr);
+}
+
+.alm-badge-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-top: 1px;
+}
+
+.alm-none {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.alm-wx-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 18px;
+  border-left: 1px dashed var(--line);
+}
+
+.alm-wx-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.alm-city-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border);
+  background: var(--card-strong);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  transition: border-color .16s ease, background-color .16s ease, color .16s ease;
+}
+
+.alm-city-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.alm-city-btn > .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--accent);
+}
+
+.alm-city-btn > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.alm-city-btn .alm-city-chev {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.alm-wx-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.alm-wx-ico {
+  flex: none;
+  display: flex;
+}
+
+.alm-wx-ico .wx-ico {
+  width: 40px;
+  height: 40px;
+}
+
+.alm-wx-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alm-wx-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  min-width: 0;
+}
+
+.alm-wx-main b {
+  font-family: var(--font-serif);
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.alm-wx-main em {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink-soft);
+}
+
+.alm-wx-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.alm-wx-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.alm-wx-meta .icon {
+  width: 12px;
+  height: 12px;
+  color: var(--blue);
+}
+
+.alm-wx-meta > span:last-child .icon {
+  color: var(--muted);
+}
+
+.alm-wx-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.alm-wx-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.wx-inline-picker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.wx-inline-picker .wx-search-hint {
+  margin: 0;
+}
+
+.wx-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wx-picker-actions .btn:disabled {
+  opacity: .6;
+  cursor: default;
+  transform: none;
+}
+
+/* Günlük saatlik hava şeridi (Saatlik Plan içinde) */
+
+.timeline-card {
+  min-width: 0;
+}
+
+.wx-hourly-slot {
+  min-width: 0;
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.wx-hourly {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 11px 8px;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background: var(--card-strong);
+  overflow: hidden;
+}
+
+.wx-hourly-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-bottom: 7px;
+}
+
+.wx-hourly-head .overline {
+  margin: 0;
+}
+
+.wx-hourly-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.wx-hourly-track {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding: 2px 2px 7px;
+  margin: 0 -2px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wx-hr {
+  flex: 0 0 52px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 4px 6px;
+  border-radius: 11px;
+  border: 1px solid var(--card-border);
+  background: var(--card);
+  text-align: center;
+}
+
+.wx-hr.is-now {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wx-hr-time {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.wx-hr.is-now .wx-hr-time {
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.wx-hr-ico .wx-ico {
+  width: 24px;
+  height: 24px;
+}
+
+.wx-hr-temp {
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.wx-hr-rain {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Haftalık bakış: gün kartı başlığında hava + özel gün */
+
+.week-card-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.week-card-head-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.week-wx {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 7px;
+  border-radius: 9px;
+  border: 1px solid var(--card-border);
+  background: var(--chip-bg);
+}
+
+.week-wx:empty {
+  display: none;
+}
+
+.week-wx-ico {
+  display: flex;
+  flex: none;
+}
+
+.week-wx-ico .wx-ico {
+  width: 25px;
+  height: 25px;
+}
+
+.week-wx-temp {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.week-wx-temp b {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.week-wx-temp i {
+  font-size: 12.5px;
+  font-style: normal;
+  font-weight: 750;
+  color: var(--ink);
+}
+
+.week-almanac {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.week-alm-tag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: var(--card-strong);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.week-alm-fi {
+  border-color: var(--alm-fi-border);
+  background: var(--alm-fi-soft);
+}
+
+.week-alm-tr {
+  border-color: var(--alm-tr-border);
+  background: var(--alm-tr-soft);
+}
+
+.week-alm-tag b {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--alm-fi);
+  color: var(--alm-on);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+
+.week-alm-tr b {
+  background: var(--alm-tr);
+}
+
+.week-alm-tag span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Aylık takvim: hücre içi hava + almanak noktaları */
+
+.cal-wx {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 1px 5px 1px 3px;
+  border-radius: 999px;
+  border: 1px solid var(--chip-border);
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-wx:empty {
+  display: none;
+}
+
+.cal-wx-ico {
+  display: inline-flex;
+  flex: none;
+}
+
+.cal-wx-ico .wx-ico,
+.cal-wx-svg {
+  width: 17px;
+  height: 17px;
+}
+
+.cal-wx-temp {
+  white-space: nowrap;
+}
+
+.calendar-legend .marker-alm-fi,
+.calendar-legend .marker-alm-tr {
+  width: 7px;
+  height: 7px;
+}
+
+@media (max-width: 760px) {
+  .alm-strip {
+    padding: 13px 13px 12px;
+  }
+
+  .alm-main {
+    grid-template-columns: 1fr;
+    gap: 11px;
+  }
+
+  .alm-wx-side {
+    padding-left: 0;
+    padding-top: 11px;
+    border-left: 0;
+    border-top: 1px dashed var(--line);
+  }
+
+  .wx-inline-picker .wx-search-form input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 600px) {
+  .alm-badge {
+    font-size: 11px;
+  }
+
+  .cal-wx {
+    align-self: center;
+    gap: 1px;
+    padding: 1px 3px;
+    font-size: 9px;
+  }
+
+  .cal-wx-ico .wx-ico,
+  .cal-wx-svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+
+@media (max-width: 420px) {
+  .alm-wx-ico .wx-ico {
+    width: 36px;
+    height: 36px;
+  }
+
+  .alm-wx-main b {
+    font-size: 23px;
+  }
+
+  .wx-hourly-sub {
+    display: none;
+  }
+
+  .wx-picker-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .alm-city-btn {
+    flex-basis: 100%;
+  }
+
+  .alm-refresh {
+    margin-left: auto;
+  }
+}
+
+/* A4/A5 almanak & hava baskı düzeni */
+
+@media print {
+  /* Gece teması açıkken de sayfa kenarları beyaz kalsın. */
+  html,
+  body {
+    color-scheme: light !important;
+    background: #ffffff !important;
+  }
+
+  .print-alm {
+    --wx-sun: #c9861f;
+    --wx-cloud: #8f9aa0;
+    --wx-rain: #34658c;
+    --wx-snow: #7a9db8;
+    --wx-bolt: #c98a1f;
+    margin: 0 0 4mm;
+    padding: 2.2mm 3mm;
+    border: 1px solid #d8d0bf;
+    border-radius: 2mm;
+    background: #f8f5ee;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-alm-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 3mm;
+    margin-bottom: 1.4mm;
+    padding-bottom: 1mm;
+    border-bottom: 1px solid #e4dccd;
+  }
+
+  .print-alm-head strong {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: #1e3a2f;
+  }
+
+  .print-alm-head span {
+    font-size: 7.2pt;
+    font-weight: 600;
+    color: #777777;
+  }
+
+  .print-alm-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, .9fr);
+    align-items: center;
+    gap: 3mm;
+  }
+
+  .print-alm-list {
+    display: grid;
+    gap: .8mm;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .print-alm-item {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .4mm 1.4mm;
+    font-size: 8pt;
+    line-height: 1.35;
+    color: #222222;
+  }
+
+  .print-alm-item b,
+  .print-alm-tag b {
+    display: inline-block;
+    padding: .2mm 1.1mm;
+    border-radius: .8mm;
+    background: #2f5f8a;
+    color: #ffffff;
+    font-size: 6.2pt;
+    font-weight: 700;
+    letter-spacing: .04em;
+    line-height: 1.35;
+  }
+
+  .print-alm-tr b {
+    background: #a8412c;
+  }
+
+  .print-alm-item em {
+    font-style: normal;
+    font-size: 6.6pt;
+    font-weight: 600;
+    color: #777777;
+  }
+
+  .print-alm-none {
+    margin: 0;
+    font-size: 7.6pt;
+    color: #777777;
+  }
+
+  .print-alm-wx {
+    display: flex;
+    align-items: center;
+    gap: 2.5mm;
+    min-width: 0;
+    padding-left: 3mm;
+    border-left: 1px solid #e1d9c8;
+  }
+
+  .print-alm-wx .print-wx-icon {
+    flex: none;
+    display: flex;
+  }
+
+  .print-alm-wx .print-wx-icon .wx-ico {
+    width: 9mm;
+    height: 9mm;
+  }
+
+  .print-alm-wx-empty {
+    border-left-style: dashed;
+  }
+
+  .print-wx-text {
+    min-width: 0;
+  }
+
+  .print-alm .print-wx-text strong {
+    display: block;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 9pt;
+    font-weight: 700;
+    line-height: 1.25;
+    color: #1e3a2f;
+  }
+
+  .print-alm .print-wx-text span {
+    display: block;
+    margin-top: .6mm;
+    font-size: 7.2pt;
+    line-height: 1.4;
+    color: #555555;
+    overflow-wrap: anywhere;
+  }
+
+  /* Haftalık baskıda gün başlığına gömülü hava ve almanak */
+
+  .print-week-head-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 1.5mm;
+    flex: none;
+  }
+
+  .print-week-wx {
+    --wx-sun: #c9861f;
+    --wx-cloud: #8f9aa0;
+    --wx-rain: #34658c;
+    --wx-snow: #7a9db8;
+    --wx-bolt: #c98a1f;
+    display: inline-flex;
+    align-items: center;
+    gap: 1mm;
+    white-space: nowrap;
+  }
+
+  .print-week-wx-ico {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .print-week-wx-ico .wx-ico {
+    width: 6.6mm;
+    height: 6.6mm;
+  }
+
+  .print-week-wx b {
+    font-size: 7.8pt;
+    font-weight: 700;
+    color: #444444;
+  }
+
+  .print-week-almanac {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1mm;
+    margin: 0 0 1.6mm;
+  }
+
+  .print-alm-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 1mm;
+    padding: .3mm 1.4mm;
+    border: 1px solid #d8d0bf;
+    border-radius: 1mm;
+    background: #f8f5ee;
+    font-size: 7pt;
+    line-height: 1.35;
+    color: #333333;
+  }
+
+  .print-page.print-a5 .print-alm {
+    margin-bottom: 3mm;
+    padding: 1.6mm 2.4mm;
+  }
+
+  .print-page.print-a5 .print-alm-head {
+    margin-bottom: 1mm;
+    padding-bottom: .7mm;
+  }
+
+  .print-page.print-a5 .print-alm-head strong { font-size: 7.6pt; }
+  .print-page.print-a5 .print-alm-head span { font-size: 6.4pt; }
+  .print-page.print-a5 .print-alm-body { gap: 2.2mm; }
+  .print-page.print-a5 .print-alm-item { font-size: 7.2pt; }
+  .print-page.print-a5 .print-alm-item em { font-size: 5.9pt; }
+  .print-page.print-a5 .print-alm-list { gap: .5mm; }
+  .print-page.print-a5 .print-alm-wx { gap: 2mm; padding-left: 2.2mm; }
+  .print-page.print-a5 .print-alm-wx .print-wx-icon .wx-ico { width: 7.5mm; height: 7.5mm; }
+  .print-page.print-a5 .print-alm .print-wx-text strong { font-size: 8.4pt; }
+  .print-page.print-a5 .print-alm .print-wx-text span { font-size: 6.6pt; }
+  .print-page.print-a5 .print-week-almanac { margin-bottom: 1.2mm; }
+  .print-page.print-a5 .print-alm-tag { font-size: 6.5pt; padding: .2mm 1.1mm; }
+  .print-page.print-a5 .print-week-wx b { font-size: 7.2pt; }
+  .print-page.print-a5 .print-week-wx-ico .wx-ico { width: 5.8mm; height: 5.8mm; }
+}

@@ -14,6 +14,7 @@ import {
   SCHEMA_VERSION
 } from './db.js';
 import {
+  DEFAULT_LOCATION,
   OFFLINE_CACHE_LABEL,
   describeWeather,
   weatherIcon,
@@ -24,9 +25,13 @@ import {
   getCachedWeather,
   loadForecast,
   dayForecast,
-  forecastDays,
   locationLabel
 } from './weather.js';
+import {
+  ALMANAC_COUNTRY_META,
+  ALMANAC_CATEGORY_META,
+  getAlmanacForDate
+} from './almanac.js';
 
 /* ── Sabitler ──────────────────────────────────────────────── */
 
@@ -107,6 +112,7 @@ const weather = {
   source: null, // 'network' | 'cache'
   loading: false,
   loadingGps: false,
+  pickerOpen: false,
   error: '',
   requestId: 0
 };
@@ -1064,6 +1070,8 @@ function dayTemplate() {
       </div>
     </div>
 
+    <div class="alm-slot" data-wx-strip>${almanacWeatherStripTemplate(date)}</div>
+
     <form class="quick-add" id="day-quick-form" data-date="${date}" autocomplete="off">
       <span class="quick-mark" aria-hidden="true">•</span>
       <label class="sr-only" for="day-quick-input">Hızlı görev ekle</label>
@@ -1071,8 +1079,6 @@ function dayTemplate() {
       <button class="btn btn-ink quick-submit" type="submit">${icon('plus')}<span>Ekle</span></button>
     </form>
     <p class="quick-hint">İpucu: Başa saat (<b>09:30</b>), sona etiket (<b>#sağlık</b>) ve öncelik (<b>!yüksek</b>, <b>!orta</b>, <b>!düşük</b>) yazabilirsin.</p>
-
-    <div class="wx-day-slot" data-wx-day>${dayWeatherCardTemplate(date)}</div>
 
     <div class="day-grid">
       <section class="sheet-card timeline-card" aria-label="Saatlik plan">
@@ -1083,6 +1089,7 @@ function dayTemplate() {
             ${isToday ? `<span class="now-chip">Şu an ${formatTime(now)}</span>` : ''}
           </div>
         </header>
+        <div class="wx-hourly-slot" data-wx-hourly>${dayHourlyStripTemplate(date)}</div>
         ${unscheduledTemplate(day, date)}
         ${timelineTemplate(day, date, isToday)}
       </section>
@@ -1126,6 +1133,7 @@ function weekCardTemplate(date, today) {
   const hasNotes = day.notes.trim() !== '';
   const parsed = parseDateStr(date);
   const weekday = WEEKDAYS_SHORT[(parsed.getDay() + 6) % 7];
+  const almanacEntries = getAlmanacForDate(date);
 
   const goalMarkup = goals.length > 0
     ? `<ul class="week-goal-list">${goals.map((goal) => `
@@ -1138,15 +1146,19 @@ function weekCardTemplate(date, today) {
 
   return `<article class="week-card${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}" role="listitem" data-date="${date}" data-drop-date="${date}" aria-label="${formatLongWithDay(date)}">
     <header class="week-card-head">
-      <div class="week-card-date">
-        <span class="week-dayname">${weekday}</span>
-        <button class="week-daynum" type="button" data-action="open-day" data-date="${date}" title="Gün sayfasını aç" aria-label="${formatLongWithDay(date)} gününü aç">${parsed.getDate()}</button>
-        <span class="week-monthname">${MONTHS_SHORT[parsed.getMonth()]}</span>
+      <div class="week-card-head-top">
+        <div class="week-card-date">
+          <span class="week-dayname">${weekday}</span>
+          <button class="week-daynum" type="button" data-action="open-day" data-date="${date}" title="Gün sayfasını aç" aria-label="${formatLongWithDay(date)} gününü aç">${parsed.getDate()}</button>
+          <span class="week-monthname">${MONTHS_SHORT[parsed.getMonth()]}</span>
+        </div>
+        <div class="week-card-flags">
+          ${isToday ? '<span class="today-badge">Bugün</span>' : ''}
+          ${mood ? `<span class="week-mood" title="Ruh hali: ${mood.label}" aria-label="Ruh hali: ${mood.label}"><span aria-hidden="true">${mood.emoji}</span></span>` : ''}
+        </div>
       </div>
-      <div class="week-card-flags">
-        ${isToday ? '<span class="today-badge">Bugün</span>' : ''}
-        ${mood ? `<span class="week-mood" title="Ruh hali: ${mood.label}" aria-label="Ruh hali: ${mood.label}"><span aria-hidden="true">${mood.emoji}</span></span>` : ''}
-      </div>
+      <div class="week-wx" data-wx-week="${date}">${weekWeatherTemplate(date)}</div>
+      ${almanacEntries.length > 0 ? `<div class="week-almanac">${almanacEntries.map(weekAlmanacTagTemplate).join('')}</div>` : ''}
     </header>
 
     <div class="week-progress-row">
@@ -1256,8 +1268,13 @@ function calendarCellTemplate(date, isOutside, today) {
   const isToday = date === today;
   const isSelected = date === selectedDate;
   const parsed = parseDateStr(date);
+  const almanacEntries = getAlmanacForDate(date);
+  const hasFI = almanacEntries.some((entry) => entry.country === 'FI');
+  const hasTR = almanacEntries.some((entry) => entry.country === 'TR');
 
   const markers = [];
+  if (hasFI) markers.push('<span class="marker marker-alm-fi" title="Finlandiya özel günü"></span>');
+  if (hasTR) markers.push('<span class="marker marker-alm-tr" title="Türkiye özel günü"></span>');
   if (stats.done > 0) markers.push(`<span class="marker marker-done" title="${stats.done} tamamlanan görev"></span>`);
   if (stats.todo > 0) markers.push(`<span class="marker marker-todo" title="${stats.todo} açık görev"></span>`);
   if (stats.postponed > 0) markers.push(`<span class="marker marker-postponed" title="${stats.postponed} ertelenen görev"></span>`);
@@ -1265,6 +1282,12 @@ function calendarCellTemplate(date, isOutside, today) {
   if (hasNotes) markers.push('<span class="marker marker-note" title="Gün notu var"></span>');
 
   const ariaParts = [formatLongWithDay(date)];
+  if (almanacEntries.length > 0) {
+    ariaParts.push(almanacEntries.map((entry) => {
+      const countryLabel = ALMANAC_COUNTRY_META[entry.country] ? ALMANAC_COUNTRY_META[entry.country].label : entry.country;
+      return `${countryLabel}: ${entry.title}`;
+    }).join(', '));
+  }
   if (stats.total > 0) ariaParts.push(`${stats.total} görevden ${stats.done} tanesi tamamlandı`);
   if (mood) ariaParts.push(`Ruh hali: ${mood.label}`);
   if (goals.length > 0) ariaParts.push(`${goals.length} Top 3 hedefi`);
@@ -1275,11 +1298,12 @@ function calendarCellTemplate(date, isOutside, today) {
     ? `<span class="cal-goal-count">◎ ${goals.length}</span>`
     : '';
 
-  return `<button class="cal-cell${isOutside ? ' is-outside' : ''}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}${hasContent ? ' has-content' : ''}" type="button" data-action="select-date" data-date="${date}" aria-label="${escapeHtml(ariaParts.join('. '))}" aria-pressed="${isSelected}">
+  return `<button class="cal-cell${isOutside ? ' is-outside' : ''}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}${hasContent ? ' has-content' : ''}" type="button" data-action="open-day" data-date="${date}" aria-label="${escapeHtml(ariaParts.join('. '))}" aria-pressed="${isSelected}">
     <span class="cal-top">
       <span class="cal-num">${parsed.getDate()}</span>
       ${mood ? `<span class="cal-mood" title="Ruh hali: ${mood.label}" aria-hidden="true">${mood.emoji}</span>` : ''}
     </span>
+    <span class="cal-wx" data-wx-cal="${date}" title="${escapeHtml(calendarWeatherTitle(date))}">${calendarWeatherTemplate(date)}</span>
     <span class="cal-content">
       ${firstGoal ? `<span class="cal-goal">${firstGoal.done ? '×' : '•'} ${escapeHtml(firstGoal.text)}</span>` : ''}
       ${stats.total > 0 ? `<span class="cal-count">${stats.done}/${stats.total} görev</span>` : ''}
@@ -1405,6 +1429,8 @@ function monthTemplate() {
           <span><i class="marker marker-postponed"></i> Ertelenen</span>
           <span><i class="marker marker-cancelled"></i> İptal</span>
           <span><i class="marker marker-note"></i> Not</span>
+          <span><i class="marker marker-alm-fi"></i> Finlandiya</span>
+          <span><i class="marker marker-alm-tr"></i> Türkiye</span>
           <span><span class="legend-mood" aria-hidden="true">🙂</span> Ruh hali</span>
         </div>
       </section>
@@ -1417,7 +1443,7 @@ function monthTemplate() {
   </div>`;
 }
 
-/* ── Hava durumu: günlük kart, 14 günlük çekmece ve konum ──── */
+/* ── Almanak & Hava: günlük şerit, saatlik şerit, haftalık/aylık parçalar ── */
 
 function roundTemp(value) {
   const number = Number(value);
@@ -1442,251 +1468,188 @@ function weatherOfflineChip() {
   return `<span class="wx-chip wx-chip-offline" title="İnternet yok: son kayıtlı tahmin gösteriliyor">${icon('clock')} ${OFFLINE_CACHE_LABEL}</span>`;
 }
 
-function dayWeatherCardTemplate(date) {
-  const location = weather.location;
-  const forecast = weather.forecast;
-
-  if (!location) {
-    return `<section class="sheet-card wx-card wx-card-empty" data-card="weather" aria-label="Hava durumu">
-      <div class="wx-msg-row">
-        <span class="wx-msg-icon">${icon('cloud-sun')}</span>
-        <div class="wx-msg-body">
-          <p class="overline">Hava Durumu</p>
-          <h3>Güne başlamadan havaya bak</h3>
-          <p class="wx-msg-text">Şehir seç veya tarayıcı konumunu kullan. Tahminler bu cihazda saklanır; internet olmadan da son kayıtlı tahmin görünür.</p>
-        </div>
-        <button class="btn btn-primary btn-sm" type="button" data-action="wx-open">${icon('cloud-sun')} Konum Seç</button>
-      </div>
-    </section>`;
-  }
-
-  if (!forecast) {
-    if (weather.error && !weather.loading) {
-      return `<section class="sheet-card wx-card wx-card-empty" data-card="weather" aria-label="Hava durumu">
-        <div class="wx-msg-row">
-          <span class="wx-msg-icon">${icon('cloud-sun')}</span>
-          <div class="wx-msg-body">
-            <p class="overline">Hava Durumu · ${escapeHtml(locationLabel(location, forecast))}</p>
-            <h3>Tahmin alınamadı</h3>
-            <p class="wx-msg-text">${escapeHtml(weather.error)}</p>
-          </div>
-          <div class="wx-msg-actions">
-            <button class="btn btn-soft btn-sm" type="button" data-action="wx-open">${icon('pin')} Konum</button>
-            <button class="btn btn-primary btn-sm" type="button" data-action="wx-refresh">${icon('refresh')} Tekrar Dene</button>
-          </div>
-        </div>
-      </section>`;
-    }
-    return `<section class="sheet-card wx-card wx-card-empty" data-card="weather" aria-label="Hava durumu">
-      <div class="wx-msg-row">
-        <span class="wx-msg-icon">${icon('cloud-sun')}</span>
-        <div class="wx-msg-body">
-          <p class="overline">Hava Durumu</p>
-          <h3>${escapeHtml(locationLabel(location, forecast))}</h3>
-          <p class="wx-msg-text wx-loading-text"><span class="wx-spinner" aria-hidden="true"></span> 14 günlük tahmin hazırlanıyor…</p>
-        </div>
-      </div>
-    </section>`;
-  }
-
-  const dayWx = dayForecast(forecast, date);
-  if (!dayWx) {
-    return `<section class="sheet-card wx-card wx-card-empty" data-card="weather" aria-label="Hava durumu">
-      <div class="wx-msg-row">
-        <span class="wx-msg-icon">${icon('cloud-sun')}</span>
-        <div class="wx-msg-body">
-          <p class="overline">Hava Durumu · ${escapeHtml(locationLabel(location, forecast))}</p>
-          <h3>Bu gün 14 günlük tahmin aralığının dışında</h3>
-          <p class="wx-msg-text">Saatlik ve günlük tahmin yalnızca bugün ve önümüzdeki 13 gün için gösterilir.</p>
-        </div>
-        <button class="btn btn-primary btn-sm" type="button" data-action="wx-open">${icon('cloud-sun')} 14 Günlük Tahmin</button>
-      </div>
-    </section>`;
-  }
-
-  const bigTemp = dayWx.currentTemp !== null
-    ? roundTemp(dayWx.currentTemp)
-    : (dayWx.tMax !== null ? roundTemp(dayWx.tMax) : '—');
-  const rangeLabel = dayWx.currentTemp !== null
-    ? `En düşük ${roundTemp(dayWx.tMin)} · En yüksek ${roundTemp(dayWx.tMax)}`
-    : `Günün aralığı: ${roundTemp(dayWx.tMin)} / ${roundTemp(dayWx.tMax)}`;
-
-  const hoursHtml = dayWx.hours.length > 0
-    ? dayWx.hours.map((hour) => {
-      const hourInfo = describeWeather(hour.code);
-      const rainLabel = hour.precipProb !== null ? `, yağış olasılığı yüzde ${Math.round(hour.precipProb)}` : '';
-      return `<div class="wx-hour${hour.isNow ? ' is-now' : ''}" role="listitem" aria-label="${hour.isNow ? 'Şimdi' : hour.time}: ${escapeHtml(hourInfo.label)}, ${roundTemp(hour.temp)}${rainLabel}">
-        <span class="wx-hour-time">${hour.isNow ? 'Şimdi' : hour.time}</span>
-        <span class="wx-hour-ico">${weatherIcon(hour.code)}</span>
-        <span class="wx-hour-temp">${roundTemp(hour.temp)}</span>
-        <span class="wx-hour-rain" title="Yağış olasılığı">${hour.precipProb !== null ? `%${Math.round(hour.precipProb)}` : '—'}</span>
-      </div>`;
-    }).join('')
-    : '<p class="wx-result-msg">Bu gün için saatlik tahmin yok.</p>';
-
-  const footText = weather.source === 'cache'
-    ? `${OFFLINE_CACHE_LABEL} · Son kayıt: ${formatDateTime(weather.fetchedAt)}`
-    : `Kaynak: Open-Meteo · Güncelleme: ${formatDateTime(weather.fetchedAt)}`;
-
-  return `<section class="sheet-card wx-card" data-card="weather" aria-label="Hava durumu tahmini">
-    <div class="wx-head">
-      <div class="wx-place">${icon('pin')}<span class="wx-place-name">${escapeHtml(locationLabel(location, forecast))}</span>${weatherOfflineChip()}${weather.loading ? '<span class="wx-chip">Güncelleniyor…</span>' : ''}</div>
-      <div class="wx-head-actions">
-        <button class="wx-icon-btn" type="button" data-action="wx-refresh" title="Hava durumunu yenile" aria-label="Hava durumunu yenile"${weather.loading ? ' disabled' : ''}>${icon('refresh')}</button>
-        <button class="wx-icon-btn" type="button" data-action="wx-open" title="14 günlük hava durumu" aria-label="14 günlük hava durumunu aç">${icon('cloud-sun')}</button>
-      </div>
-    </div>
-    <div class="wx-main">
-      <div class="wx-now">
-        <span class="wx-now-ico">${weatherIcon(dayWx.currentCode)}</span>
-        <div class="wx-now-text">
-          <span class="wx-now-label">${escapeHtml(dayWx.currentLabel)}${dayWx.isToday ? ' · Bugün' : ` · ${escapeHtml(formatShortDate(date))}`}</span>
-          <span class="wx-now-temp">${bigTemp}</span>
-          <span class="wx-now-range">${escapeHtml(rangeLabel)}</span>
-        </div>
-      </div>
-      <div class="wx-meta">
-        <span class="wx-meta-item">${icon('droplet')} Yağış olasılığı <b>${dayWx.precipProb !== null ? `%${dayWx.precipProb}` : '—'}</b></span>
-        <span class="wx-meta-item">${icon('droplet')} Yağış <b>${formatMm(dayWx.precipSum)}</b></span>
-        <span class="wx-meta-item">${icon('wind')} Rüzgar <b>${formatKmh(dayWx.windMax)}</b></span>
-      </div>
-    </div>
-    <div class="wx-hours-block">
-      <div class="wx-hours-head">
-        <span class="overline">24 Saatlik Tahmin</span>
-        <span class="wx-hours-sub">${dayWx.isToday ? 'Şu andan itibaren' : escapeHtml(formatShortDate(date))} · Saatlik</span>
-      </div>
-      <div class="wx-hours" role="list" aria-label="24 saatlik saatlik tahmin">${hoursHtml}</div>
-    </div>
-    <p class="wx-foot">${footText}</p>
-  </section>`;
+function almanacBadgeTemplate(entry) {
+  const country = ALMANAC_COUNTRY_META[entry.country] || { label: entry.country, short: entry.country };
+  const category = ALMANAC_CATEGORY_META[entry.category] ? ALMANAC_CATEGORY_META[entry.category].label : entry.category;
+  const tip = `${country.label} · ${category} · ${entry.note}`;
+  return `<span class="alm-badge alm-badge-${entry.country.toLowerCase()}" title="${escapeHtml(tip)}">
+    <span class="alm-cc" aria-hidden="true">${escapeHtml(country.short)}</span>
+    <span class="alm-badge-title">${escapeHtml(entry.title)}</span>
+    <span class="sr-only">, ${escapeHtml(category)}</span>
+  </span>`;
 }
 
-function weatherLocBarTemplate() {
-  const location = weather.location;
-  let status = 'Konum seçilmedi';
-  if (location) {
-    if (weather.source === 'cache') status = `${OFFLINE_CACHE_LABEL} · ${formatDateTime(weather.fetchedAt)}`;
-    else if (weather.loading) status = 'Güncelleniyor…';
-    else if (weather.fetchedAt) status = `Güncellendi: ${formatDateTime(weather.fetchedAt)}`;
-    else status = 'Henüz tahmin yok';
-  }
+function weekAlmanacTagTemplate(entry) {
+  const country = ALMANAC_COUNTRY_META[entry.country] || { label: entry.country, short: entry.country };
+  const category = ALMANAC_CATEGORY_META[entry.category] ? ALMANAC_CATEGORY_META[entry.category].label : entry.category;
+  const tip = `${country.label} · ${category} · ${entry.note}`;
+  return `<span class="week-alm-tag week-alm-${entry.country.toLowerCase()}" title="${escapeHtml(tip)}"><b>${escapeHtml(country.short)}</b> <span>${escapeHtml(entry.title)}</span></span>`;
+}
 
-  return `<div class="wx-locbar">
-    <div class="wx-loc-info">
-      <span class="wx-loc-pin">${icon('pin')}</span>
-      <div class="wx-loc-text"><strong>${escapeHtml(locationLabel(location, weather.forecast))}</strong><small>${escapeHtml(status)}</small></div>
-    </div>
-    <div class="wx-loc-actions">
+function weekWeatherTemplate(date) {
+  if (!weather.location || !weather.forecast) return '';
+  const dayWx = dayForecast(weather.forecast, date);
+  if (!dayWx) return '';
+  const info = describeWeather(dayWx.code);
+  const tip = `${info.label} · En düşük ${roundTemp(dayWx.tMin)} / En yüksek ${roundTemp(dayWx.tMax)}`;
+  return `<span class="week-wx-ico" title="${escapeHtml(tip)}" aria-hidden="true">${weatherIcon(dayWx.code)}</span>
+    <span class="week-wx-temp"><b>${roundTemp(dayWx.tMin)}</b><i>${roundTemp(dayWx.tMax)}</i></span>
+    <span class="sr-only">${escapeHtml(tip)}</span>`;
+}
+
+function calendarWeatherTitle(date) {
+  if (!weather.location || !weather.forecast) return '';
+  const dayWx = dayForecast(weather.forecast, date);
+  if (!dayWx) return '';
+  const info = describeWeather(dayWx.code);
+  return `${info.label} · En düşük ${roundTemp(dayWx.tMin)} / En yüksek ${roundTemp(dayWx.tMax)}`;
+}
+
+function calendarWeatherTemplate(date) {
+  if (!weather.location || !weather.forecast) return '';
+  const dayWx = dayForecast(weather.forecast, date);
+  if (!dayWx) return '';
+  return `<span class="cal-wx-ico" aria-hidden="true">${weatherIcon(dayWx.code, 'cal-wx-svg')}</span><span class="cal-wx-temp">${roundTemp(dayWx.tMax)}</span>`;
+}
+
+function inlineLocationPickerTemplate() {
+  return `<div class="wx-inline-picker" id="wx-inline-picker">
+    <form id="wx-search-form" class="wx-search-form" autocomplete="off">
+      <label class="sr-only" for="wx-city-input">Şehir ara</label>
+      <input id="wx-city-input" name="city" type="text" maxlength="60" placeholder="Şehir ara… ör. Lahti, Helsinki, İstanbul" autocomplete="off" enterkeyhint="search">
+      <button class="btn btn-ink btn-sm" type="submit">${icon('search')} Ara</button>
+    </form>
+    <div class="wx-picker-actions">
       <button class="btn btn-soft btn-sm" type="button" data-action="wx-use-gps"${weather.loadingGps ? ' disabled' : ''}>${icon('pin')} ${weather.loadingGps ? 'Konum alınıyor…' : 'Konumumu Kullan'}</button>
-      <button class="btn btn-soft btn-sm" type="button" data-action="wx-refresh"${weather.loading || !location ? ' disabled' : ''}>${icon('refresh')} ${weather.loading ? 'Yenileniyor…' : 'Yenile'}</button>
+      <button class="btn btn-soft btn-sm" type="button" data-action="wx-use-default">${icon('cloud-sun')} Varsayılan: Lahti</button>
     </div>
+    <p class="wx-search-hint">Şehir araması Open-Meteo Geocoding API kullanır. Seçtiğin konum ve son tahmin bu cihazda saklanır; internet olmadan da görünür.</p>
+    <div id="wx-search-results" class="wx-search-results" role="status" aria-live="polite"></div>
   </div>`;
 }
 
-function weatherForecastRowsTemplate() {
+function almanacWeatherStripTemplate(date) {
+  const entries = getAlmanacForDate(date);
+  const location = weather.location;
   const forecast = weather.forecast;
-  const days = forecastDays(forecast, new Date());
-  if (days.length === 0) return '';
-  const lows = days.map((day) => day.tMin).filter((value) => value !== null);
-  const highs = days.map((day) => day.tMax).filter((value) => value !== null);
-  const globalMin = lows.length > 0 ? Math.min(...lows) : 0;
-  const globalMax = highs.length > 0 ? Math.max(...highs) : 1;
-  const span = (globalMax - globalMin) || 1;
-  const today = todayStr();
+  const dayWx = forecast ? dayForecast(forecast, date) : null;
+  const dateLabel = `${weekdayLong(date)} · ${formatShortDate(date)}`;
 
-  return days.map((day) => {
-    const parsed = parseDateStr(day.date);
-    const min = day.tMin !== null ? day.tMin : globalMin;
-    const max = day.tMax !== null ? day.tMax : globalMin;
-    const lo = Math.max(0, Math.min(100, ((min - globalMin) / span) * 100));
-    const hi = Math.max(0, Math.min(100, ((max - globalMin) / span) * 100));
-    const info = describeWeather(day.code);
-    const aria = `${formatLongWithDay(day.date)}: ${info.label}, en düşük ${roundTemp(day.tMin)}, en yüksek ${roundTemp(day.tMax)}, yağış ${formatMm(day.precipSum)}, rüzgar ${formatKmh(day.windMax)}. Gün sayfasını aç.`;
-    return `<button class="wx-day-row${day.date === today ? ' is-today' : ''}${day.date === selectedDate ? ' is-selected' : ''}" type="button" data-action="wx-open-day" data-date="${day.date}" aria-label="${escapeHtml(aria)}">
-      <span class="wx-day-date"><strong>${parsed.getDate()}</strong><small>${MONTHS_SHORT[parsed.getMonth()]}</small></span>
-      <span class="wx-day-name">${weekdayLong(day.date)}${day.date === today ? '<em>Bugün</em>' : ''}</span>
-      <span class="wx-day-ico">${weatherIcon(day.code)}</span>
-      <span class="wx-day-bar" aria-hidden="true">
-        <span class="wx-bar-track"><span class="wx-bar-fill" style="--lo:${lo.toFixed(1)}%;--hi:${hi.toFixed(1)}%"></span></span>
-        <span class="wx-temps"><b>${roundTemp(day.tMin)}</b><i>${roundTemp(day.tMax)}</i></span>
+  const badgesHtml = entries.length > 0
+    ? entries.map(almanacBadgeTemplate).join('')
+    : '<span class="alm-none">Bu gün için özel gün kaydı yok.</span>';
+
+  let summaryHtml = '';
+  if (dayWx) {
+    const code = dayWx.isToday ? dayWx.currentCode : dayWx.code;
+    const info = describeWeather(code);
+    const temp = dayWx.isToday && dayWx.currentTemp !== null ? dayWx.currentTemp : dayWx.tMax;
+    const rain = dayWx.precipProb !== null ? `%${dayWx.precipProb}` : '—';
+    summaryHtml = `<div class="alm-wx-row">
+      <span class="alm-wx-ico" aria-hidden="true">${weatherIcon(code)}</span>
+      <span class="alm-wx-text">
+        <span class="alm-wx-main"><b>${roundTemp(temp)}</b><em>${escapeHtml(dayWx.isToday ? dayWx.currentLabel : info.label)}</em></span>
+        <span class="alm-wx-meta"><span>${roundTemp(dayWx.tMin)} / ${roundTemp(dayWx.tMax)}</span><span>${icon('droplet')} ${rain}</span><span>${icon('wind')} ${formatKmh(dayWx.windMax)}</span></span>
       </span>
-      <span class="wx-day-precip wx-day-metric">${icon('droplet')} ${formatMm(day.precipSum)}</span>
-      <span class="wx-day-wind wx-day-metric">${icon('wind')} ${formatKmh(day.windMax)}</span>
-    </button>`;
-  }).join('');
-}
-
-function weatherForecastPanelTemplate() {
-  if (!weather.location) {
-    return `<div class="wx-empty">
-      <span class="wx-empty-icon">${icon('cloud-sun')}</span>
-      <strong>Konum seç, 14 günlük tahmini gör</strong>
-      <p>Yukarıdaki arama kutusuna şehir adı yaz (ör. Lahti, İstanbul, Helsinki) veya “Konumumu Kullan” ile tarayıcı konumunu paylaş. Seçtiğin konum bu cihazda saklanır.</p>
     </div>`;
-  }
-  if (!weather.forecast) {
-    if (weather.error && !weather.loading) {
-      return `<div class="wx-empty wx-empty-error">
-        <span class="wx-empty-icon">${icon('cloud-sun')}</span>
-        <strong>Tahmin alınamadı</strong>
-        <p>${escapeHtml(weather.error)}</p>
-        <button class="btn btn-primary btn-sm" type="button" data-action="wx-refresh">${icon('refresh')} Tekrar Dene</button>
-      </div>`;
-    }
-    return `<div class="wx-empty"><span class="wx-loading-text"><span class="wx-spinner" aria-hidden="true"></span> 14 günlük tahmin hazırlanıyor…</span></div>`;
+  } else if (forecast && location) {
+    summaryHtml = '<p class="alm-wx-note">Bu gün 14 günlük tahmin aralığının dışında.</p>';
+  } else if (weather.error && !weather.loading) {
+    summaryHtml = `<div class="alm-wx-error"><span>${escapeHtml(weather.error)}</span><button class="btn btn-soft btn-sm" type="button" data-action="wx-refresh">${icon('refresh')} Tekrar Dene</button></div>`;
+  } else {
+    const place = location ? locationLabel(location, forecast) : 'Lahti';
+    summaryHtml = `<p class="alm-wx-note wx-loading-text"><span class="wx-spinner" aria-hidden="true"></span> ${escapeHtml(place)} için 14 günlük tahmin hazırlanıyor…</p>`;
   }
 
-  const rows = weatherForecastRowsTemplate();
-  const offline = weather.source === 'cache';
-  return `<section class="wx-forecast" aria-label="14 günlük hava tahmini">
-    ${offline ? `<div class="wx-offline-banner">${icon('clock')}<span><strong>${OFFLINE_CACHE_LABEL}</strong> · İnternet yok; son kayıtlı tahmin gösteriliyor (${escapeHtml(formatDateTime(weather.fetchedAt))}).</span></div>` : ''}
-    <div class="wx-days-head">
-      <span class="overline">Önümüzdeki 14 Gün</span>
-      <span class="wx-days-legend"><i class="wx-dot wx-dot-low"></i> Düşük <i class="wx-dot wx-dot-high"></i> Yüksek</span>
+  const cityButton = location
+    ? `<button class="alm-city-btn" type="button" data-action="wx-toggle-loc" aria-expanded="${weather.pickerOpen ? 'true' : 'false'}" aria-controls="wx-inline-picker" title="Şehri değiştir veya konumumu kullan">${icon('pin')}<span>${escapeHtml(locationLabel(location, forecast))}</span>${icon(weather.pickerOpen ? 'x' : 'chevron-right', 'icon alm-city-chev')}</button>`
+    : '<button class="btn btn-primary btn-sm" type="button" data-action="wx-toggle-loc">' + icon('pin') + ' Konum Seç</button>';
+
+  return `<section class="sheet-card alm-strip${weather.pickerOpen ? ' is-picking' : ''}" data-card="almanac-weather" aria-label="Almanak ve hava durumu">
+    <div class="alm-main">
+      <div class="alm-almanac">
+        <div class="alm-head">
+          <span class="alm-mark" aria-hidden="true">${icon('book')}</span>
+          <div><p class="overline">Almanak &amp; Hava</p><p class="alm-date">${escapeHtml(dateLabel)}</p></div>
+        </div>
+        <div class="alm-badges" aria-label="Özel günler">${badgesHtml}</div>
+      </div>
+      <div class="alm-wx-side">
+        <div class="alm-wx-top">
+          ${cityButton}
+          ${weatherOfflineChip()}
+          ${weather.loading ? '<span class="wx-chip">Güncelleniyor…</span>' : ''}
+          <button class="wx-icon-btn alm-refresh" type="button" data-action="wx-refresh" title="Hava durumunu yenile" aria-label="Hava durumunu yenile"${weather.loading ? ' disabled' : ''}>${icon('refresh')}</button>
+        </div>
+        ${summaryHtml}
+      </div>
     </div>
-    <div class="wx-days">${rows}</div>
-    <p class="wx-foot">${weather.error && !offline ? `${escapeHtml(weather.error)} · ` : ''}Veri: Open-Meteo · Güncelleme: ${escapeHtml(formatDateTime(weather.fetchedAt))} · Bir güne tıkla, günlük sayfada açılsın.</p>
+    ${weather.pickerOpen ? inlineLocationPickerTemplate() : ''}
   </section>`;
 }
 
-function refreshWeatherUI() {
-  const daySlot = document.querySelector('[data-wx-day]');
-  if (daySlot) daySlot.innerHTML = dayWeatherCardTemplate(selectedDate);
-  const locBar = document.querySelector('[data-wx-locbar]');
-  if (locBar) locBar.innerHTML = weatherLocBarTemplate();
-  const forecastSlot = document.querySelector('[data-wx-forecast]');
-  if (forecastSlot) forecastSlot.innerHTML = weatherForecastPanelTemplate();
+function dayHourlyStripTemplate(date) {
+  const forecast = weather.forecast;
+  const location = weather.location;
+  if (!forecast || !location) return '';
+  const dayWx = dayForecast(forecast, date);
+  if (!dayWx || dayWx.hours.length === 0) return '';
+  const sourceNote = weather.source === 'cache' ? ` · ${OFFLINE_CACHE_LABEL}` : '';
+  const hoursHtml = dayWx.hours.map((hour) => {
+    const info = describeWeather(hour.code);
+    const rain = hour.precipProb !== null ? `%${Math.round(hour.precipProb)}` : '—';
+    const rainLabel = hour.precipProb !== null ? `, yağış olasılığı yüzde ${Math.round(hour.precipProb)}` : '';
+    return `<div class="wx-hr${hour.isNow ? ' is-now' : ''}" role="listitem" aria-label="${hour.isNow ? 'Şimdi' : hour.time}: ${escapeHtml(info.label)}, ${roundTemp(hour.temp)}${rainLabel}">
+      <span class="wx-hr-time">${hour.isNow ? 'Şimdi' : hour.time}</span>
+      <span class="wx-hr-ico" aria-hidden="true">${weatherIcon(hour.code)}</span>
+      <span class="wx-hr-temp">${roundTemp(hour.temp)}</span>
+      <span class="wx-hr-rain" title="Yağış olasılığı">${rain}</span>
+    </div>`;
+  }).join('');
+  return `<div class="wx-hourly" aria-label="${escapeHtml(formatLongWithDay(date))} saatlik hava durumu">
+    <div class="wx-hourly-head">
+      <span class="overline">Günün Saatlik Havası</span>
+      <span class="wx-hourly-sub">${escapeHtml(locationLabel(location, forecast))} · ${dayWx.isToday ? 'Şu andan itibaren' : escapeHtml(formatShortDate(date))}${sourceNote}</span>
+    </div>
+    <div class="wx-hourly-track" role="list">${hoursHtml}</div>
+  </div>`;
 }
 
-function openWeatherModal() {
-  openModal({
-    overline: 'Hava Durumu',
-    title: '14 Günlük Hava Tahmini',
-    size: 'lg',
-    className: 'weather-modal',
-    body: `<div class="wx-panel">
-      <div data-wx-locbar>${weatherLocBarTemplate()}</div>
-      <form id="wx-search-form" class="wx-search-form" autocomplete="off">
-        <label class="sr-only" for="wx-city-input">Şehir ara</label>
-        <input id="wx-city-input" name="city" type="text" maxlength="60" placeholder="Şehir ara… ör. Lahti, İstanbul, Helsinki" autocomplete="off" enterkeyhint="search">
-        <button class="btn btn-ink btn-sm" type="submit">${icon('search')} Ara</button>
-      </form>
-      <p class="wx-search-hint">Harici hesap veya API anahtarı gerekmez. Şehir araması Open-Meteo Geocoding API kullanır.</p>
-      <div id="wx-search-results" class="wx-search-results" role="status" aria-live="polite"></div>
-      <div data-wx-forecast>${weatherForecastPanelTemplate()}</div>
-    </div>`,
-    footer: `<div class="modal-foot-left"><span class="wx-foot-note">Seçilen konum ve son tahmin bu cihazda saklanır.</span></div>
-      <div class="modal-foot-right"><button class="btn btn-primary" type="button" data-action="close-modal">Kapat</button></div>`
+function refreshWeatherUI({ preservePicker = true } = {}) {
+  const previousInput = document.getElementById('wx-city-input');
+  const previousResults = document.getElementById('wx-search-results');
+  const keepQuery = preservePicker && weather.pickerOpen && previousInput ? previousInput.value : '';
+  const keepResults = preservePicker && weather.pickerOpen && previousResults ? previousResults.innerHTML : '';
+
+  const strip = document.querySelector('[data-wx-strip]');
+  if (strip) strip.innerHTML = almanacWeatherStripTemplate(selectedDate);
+
+  if (keepQuery) {
+    const input = document.getElementById('wx-city-input');
+    if (input) input.value = keepQuery;
+  }
+  if (keepResults) {
+    const box = document.getElementById('wx-search-results');
+    if (box) box.innerHTML = keepResults;
+  }
+
+  const hourly = document.querySelector('[data-wx-hourly]');
+  if (hourly) hourly.innerHTML = dayHourlyStripTemplate(selectedDate);
+
+  document.querySelectorAll('[data-wx-week]').forEach((element) => {
+    element.innerHTML = weekWeatherTemplate(element.dataset.wxWeek);
+  });
+
+  document.querySelectorAll('[data-wx-cal]').forEach((element) => {
+    const date = element.dataset.wxCal;
+    element.innerHTML = calendarWeatherTemplate(date);
+    element.title = calendarWeatherTitle(date);
   });
 }
 
 async function refreshWeather({ force = false, notify = false } = {}) {
   if (!weather.location) {
-    if (notify) {
-      showToast('Önce bir konum seç.', 'info');
-      openWeatherModal();
-    }
+    if (notify) showToast('Önce bir konum seç.', 'info');
     return;
   }
 
@@ -1734,6 +1697,7 @@ function setWeatherLocation(location) {
   weather.location = saved;
   weather.loading = false;
   weather.error = '';
+  weather.pickerOpen = false;
   const cached = getCachedWeather(saved);
   weather.forecast = cached ? cached.forecast : null;
   weather.fetchedAt = cached ? cached.savedAt : null;
@@ -1810,19 +1774,62 @@ async function submitWeatherSearch(form) {
   }
 }
 
-function buildPrintWeatherHtml(date) {
+function printAlmanacListHtml(date) {
+  const entries = getAlmanacForDate(date);
+  if (entries.length === 0) return '<p class="print-alm-none">Bu gün için özel gün kaydı yok.</p>';
+  return `<ul class="print-alm-list">${entries.map((entry) => {
+    const country = ALMANAC_COUNTRY_META[entry.country] || { short: entry.country, label: entry.country };
+    const category = ALMANAC_CATEGORY_META[entry.category] ? ALMANAC_CATEGORY_META[entry.category].label : entry.category;
+    return `<li class="print-alm-item print-alm-${entry.country.toLowerCase()}" title="${escapeHtml(entry.note)}"><b>${escapeHtml(country.short)}</b> <span>${escapeHtml(entry.title)}</span> <em>${escapeHtml(category)}</em></li>`;
+  }).join('')}</ul>`;
+}
+
+function buildPrintAlmanacWeatherHtml(date) {
+  const entries = getAlmanacForDate(date);
+  const dayWx = weather.forecast && weather.location ? dayForecast(weather.forecast, date) : null;
+  if (entries.length === 0 && !dayWx) return '';
+
+  let wxHtml = '';
+  if (dayWx) {
+    const code = dayWx.isToday ? dayWx.currentCode : dayWx.code;
+    const info = describeWeather(code);
+    const offlineNote = weather.source === 'cache' ? ` · ${OFFLINE_CACHE_LABEL} (${formatDateTime(weather.fetchedAt)})` : '';
+    wxHtml = `<div class="print-alm-wx">
+      <span class="print-wx-icon" aria-hidden="true">${weatherIcon(code)}</span>
+      <div class="print-wx-text">
+        <strong>${escapeHtml(info.label)} · ${roundTemp(dayWx.tMin)} / ${roundTemp(dayWx.tMax)}</strong>
+        <span>Yağış olasılığı ${dayWx.precipProb !== null ? `%${dayWx.precipProb}` : '—'} · Yağış ${formatMm(dayWx.precipSum)} · Rüzgar ${formatKmh(dayWx.windMax)} · ${escapeHtml(locationLabel(weather.location, weather.forecast))}${offlineNote}</span>
+      </div>
+    </div>`;
+  } else if (weather.location) {
+    const note = weather.error ? weather.error : '14 günlük tahmin aralığının dışında veya henüz yüklenmedi.';
+    wxHtml = `<div class="print-alm-wx print-alm-wx-empty"><div class="print-wx-text"><strong>Hava durumu</strong><span>${escapeHtml(note)}</span></div></div>`;
+  }
+
+  return `<section class="print-alm">
+    <div class="print-alm-head"><strong>Almanak &amp; Hava</strong><span>${escapeHtml(formatShortDate(date))} · ${escapeHtml(weekdayLong(date))}</span></div>
+    <div class="print-alm-body">
+      <div class="print-alm-days">${printAlmanacListHtml(date)}</div>
+      ${wxHtml}
+    </div>
+  </section>`;
+}
+
+function buildPrintWeekWeatherHtml(date) {
   if (!weather.forecast || !weather.location) return '';
   const dayWx = dayForecast(weather.forecast, date);
   if (!dayWx) return '';
-  const info = describeWeather(dayWx.currentCode);
-  const offlineNote = weather.source === 'cache' ? ` · ${OFFLINE_CACHE_LABEL} (${formatDateTime(weather.fetchedAt)})` : '';
-  return `<section class="print-weather">
-    <span class="print-wx-icon">${weatherIcon(dayWx.currentCode)}</span>
-    <div class="print-wx-text">
-      <strong>Hava Durumu · ${escapeHtml(info.label)} · En düşük ${roundTemp(dayWx.tMin)} / En yüksek ${roundTemp(dayWx.tMax)}</strong>
-      <span>Yağış olasılığı ${dayWx.precipProb !== null ? `%${dayWx.precipProb}` : '—'} · Yağış ${formatMm(dayWx.precipSum)} · Rüzgar ${formatKmh(dayWx.windMax)} · ${escapeHtml(locationLabel(weather.location, weather.forecast))}${offlineNote}</span>
-    </div>
-  </section>`;
+  const info = describeWeather(dayWx.code);
+  return `<span class="print-week-wx" title="${escapeHtml(info.label)}"><span class="print-week-wx-ico" aria-hidden="true">${weatherIcon(dayWx.code)}</span><b>${roundTemp(dayWx.tMin)} / ${roundTemp(dayWx.tMax)}</b></span>`;
+}
+
+function buildPrintWeekAlmanacHtml(date) {
+  const entries = getAlmanacForDate(date);
+  if (entries.length === 0) return '';
+  return `<div class="print-week-almanac">${entries.map((entry) => {
+    const country = ALMANAC_COUNTRY_META[entry.country] || { short: entry.country };
+    return `<span class="print-alm-tag print-alm-${entry.country.toLowerCase()}" title="${escapeHtml(entry.note)}"><b>${escapeHtml(country.short)}</b> ${escapeHtml(entry.title)}</span>`;
+  }).join('')}</div>`;
 }
 
 /* ── Arama: metin katlama ve eşleştirme ───────────────────── */
@@ -2511,12 +2518,6 @@ function handleAction(element) {
       selectedDate = addMonths(selectedDate, 1);
       paint({ animate: true });
       break;
-    case 'select-date':
-      if (date !== selectedDate) {
-        selectedDate = date;
-        paint();
-      }
-      break;
     case 'open-day':
       selectedDate = date;
       currentView = 'day';
@@ -2584,14 +2585,23 @@ function handleAction(element) {
       }
       break;
     }
-    case 'wx-open':
-      openWeatherModal();
+    case 'wx-toggle-loc': {
+      weather.pickerOpen = !weather.pickerOpen;
+      refreshWeatherUI({ preservePicker: true });
+      if (weather.pickerOpen) {
+        const input = document.getElementById('wx-city-input');
+        if (input) input.focus({ preventScroll: true });
+      }
       break;
+    }
     case 'wx-refresh':
       refreshWeather({ force: true, notify: true });
       break;
     case 'wx-use-gps':
       useGpsLocation();
+      break;
+    case 'wx-use-default':
+      setWeatherLocation({ ...DEFAULT_LOCATION });
       break;
     case 'wx-pick-city':
       setWeatherLocation({
@@ -2602,13 +2612,6 @@ function handleAction(element) {
         longitude: Number(element.dataset.lon),
         source: 'city'
       });
-      break;
-    case 'wx-open-day':
-      closeModal({ restoreFocus: false });
-      selectedDate = date;
-      currentView = 'day';
-      paint({ animate: true });
-      window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
       break;
     case 'export-backup':
       exportBackup();
@@ -2665,7 +2668,7 @@ function buildDayPrintHtml(paper) {
       <div class="print-brand"><span class="print-seal">KA</span><div><strong>Kağıt Ajanda Pro</strong><small>Günlük Plan Sayfası</small></div></div>
       <div class="print-date"><span>${weekdayLong(date)}</span><strong>${formatFullDate(date)}</strong></div>
     </header>
-    ${buildPrintWeatherHtml(date)}
+    ${buildPrintAlmanacWeatherHtml(date)}
 
     <section class="print-block">
       <h2>Günün Top 3’ü</h2>
@@ -2727,7 +2730,14 @@ function buildWeekPrintHtml(paper) {
     const notes = day.notes.trim();
 
     return `<section class="print-week-day">
-      <header class="print-week-dayhead"><h3>${weekdayLong(date)} <span>${formatShortDate(date)}</span></h3>${date === today ? '<span class="print-today">Bugün</span>' : ''}</header>
+      <header class="print-week-dayhead">
+        <h3>${weekdayLong(date)} <span>${formatShortDate(date)}</span></h3>
+        <div class="print-week-head-right">
+          ${buildPrintWeekWeatherHtml(date)}
+          ${date === today ? '<span class="print-today">Bugün</span>' : ''}
+        </div>
+      </header>
+      ${buildPrintWeekAlmanacHtml(date)}
       <div class="print-week-meta">
         <span>Görev: <b>${stats.total > 0 ? `${stats.done}/${stats.total}` : '—'}</b></span>
         ${mood ? `<span>Ruh hali: <b>${mood.emoji} ${mood.label}</b></span>` : ''}
@@ -3129,12 +3139,10 @@ function bindEvents() {
   const backupBtn = document.getElementById('btn-backup');
   const printBtn = document.getElementById('btn-print');
   const themeBtn = document.getElementById('btn-theme');
-  const weatherBtn = document.getElementById('btn-weather');
   if (searchBtn) searchBtn.addEventListener('click', openSearchModal);
   if (backupBtn) backupBtn.addEventListener('click', openBackupModal);
   if (printBtn) printBtn.addEventListener('click', openPrintModal);
   if (themeBtn) themeBtn.addEventListener('click', openThemeModal);
-  if (weatherBtn) weatherBtn.addEventListener('click', openWeatherModal);
 
   window.addEventListener('online', () => {
     if (weather.location) refreshWeather({ notify: false });
