@@ -2,12 +2,15 @@
  * • Uygulama kabuğu: önbellek öncelikli (cache-first) → internet olmadan %100 çalışır.
  * • Open-Meteo API istekleri: ağ öncelikli, ağ yoksa önbellekten yanıt (network-first + cache-fallback).
  */
-const CACHE_NAME = 'kagit-ajanda-pro-v6';
+const CACHE_NAME = 'kagit-ajanda-pro-v7';
 const APP_SHELL = [
   './',
   './index.html',
   './css/style.css',
   './js/db.js',
+  './js/recurrence.js',
+  './js/notifications.js',
+  './js/ics.js',
   './js/almanac.js',
   './js/weather.js',
   './js/app.js',

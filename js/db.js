@@ -6,12 +6,23 @@
  * • Sunucu yoktur; hiçbir veri cihazdan dışarı çıkmaz.
  */
 
+import { normalizeRecurrence } from './recurrence.js';
+
 export const APP_ID = 'kagit-ajanda-pro';
 export const DB_NAME = 'kagit-ajanda-pro';
 export const DB_VERSION = 1;
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const STORAGE_KEY = 'kagit-ajanda-pro:state';
 export const THEMES = Object.freeze(['ivory', 'dot', 'night']);
+export const WEEK_SPANS = Object.freeze([3, 5, 7, 14]);
+export const TASK_LAYERS = Object.freeze(['personal', 'work', 'family']);
+export const LAYER_KEYS = Object.freeze(['personal', 'work', 'family', 'birthday', 'holiday']);
+export const DEFAULT_SETTINGS = Object.freeze({
+  theme: 'ivory',
+  weekSpan: 7,
+  calendarMode: 'text',
+  layers: Object.freeze({ personal: true, work: true, family: true, birthday: true, holiday: true })
+});
 
 const PRIORITIES = new Set(['high', 'medium', 'low']);
 const STATUSES = new Set(['todo', 'done', 'postponed', 'cancelled']);
@@ -85,25 +96,46 @@ function text(value, maxLength) {
 
 /* ── Şema ve normalizasyon ─────────────────────────────────── */
 
+function normalizeSettings(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const layers = {};
+  const sourceLayers = source.layers && typeof source.layers === 'object' && !Array.isArray(source.layers)
+    ? source.layers
+    : {};
+  for (const key of LAYER_KEYS) {
+    layers[key] = typeof sourceLayers[key] === 'boolean' ? sourceLayers[key] : true;
+  }
+  return {
+    theme: THEMES.includes(source.theme) ? source.theme : 'ivory',
+    weekSpan: WEEK_SPANS.includes(Number(source.weekSpan)) ? Number(source.weekSpan) : 7,
+    calendarMode: source.calendarMode === 'bar' ? 'bar' : 'text',
+    layers
+  };
+}
+
 export function createEmptyState() {
   return {
     schemaVersion: SCHEMA_VERSION,
-    settings: { theme: 'ivory' },
+    settings: normalizeSettings({}),
     days: {},
-    monthGoals: {}
+    monthGoals: {},
+    birthdays: []
   };
 }
 
 /**
  * Eski şema sürümlerini güncel yapıya taşır.
  * v0: schemaVersion alanı olmayan ilk taslak → v1 ile aynı alanlar.
- * Gelecekteki sürümler buraya adım adım eklenir.
+ * v1 → v2: katmanlar, yineleme alanları, takvim görünüm ayarları ve doğum günleri.
  */
 function migrateState(raw) {
   let state = raw;
   const version = typeof state.schemaVersion === 'number' ? state.schemaVersion : 0;
   if (version < 1) {
     state = { ...state, schemaVersion: 1 };
+  }
+  if (version < 2) {
+    state = { ...state, schemaVersion: 2 };
   }
   return state;
 }
@@ -117,6 +149,13 @@ function normalizeGoal(raw, fallbackPrefix) {
     text: label,
     done: Boolean(raw.done)
   };
+}
+
+function normalizeReminderValue(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0 || number > 1440) return null;
+  return number;
 }
 
 function normalizeTask(raw) {
@@ -133,12 +172,35 @@ function normalizeTask(raw) {
     status: STATUSES.has(raw.status) ? raw.status : 'todo',
     time: normalizeTime(raw.time),
     tags: normalizeTags(raw.tags),
+    layer: TASK_LAYERS.includes(raw.layer) ? raw.layer : 'personal',
+    location: text(raw.location, 300).trim(),
+    note: text(raw.note, 2000),
+    recurrence: normalizeRecurrence(raw.recurrence),
+    recurrenceOriginId: typeof raw.recurrenceOriginId === 'string' && raw.recurrenceOriginId
+      ? raw.recurrenceOriginId.slice(0, 140)
+      : null,
+    recurrenceOriginDate: isValidDateStr(raw.recurrenceOriginDate) ? raw.recurrenceOriginDate : null,
+    reminder: normalizeReminderValue(raw.reminder),
     createdAt,
     completedAt: typeof raw.completedAt === 'string' && !Number.isNaN(Date.parse(raw.completedAt))
       ? raw.completedAt
       : null,
     migratedTo: isValidDateStr(raw.migratedTo) ? raw.migratedTo : null,
     migratedFrom: isValidDateStr(raw.migratedFrom) ? raw.migratedFrom : null
+  };
+}
+
+function normalizeBirthday(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = text(raw.name, 120).trim();
+  if (!name) return null;
+  const birthDate = isValidDateStr(raw.birthDate) ? raw.birthDate : null;
+  if (!birthDate) return null;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : makeId('bday'),
+    name,
+    birthDate,
+    note: text(raw.note, 300).trim()
   };
 }
 
@@ -170,9 +232,7 @@ export function normalizeState(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
 
   const migrated = migrateState(raw);
-  if (migrated.settings && typeof migrated.settings === 'object' && THEMES.includes(migrated.settings.theme)) {
-    clean.settings.theme = migrated.settings.theme;
-  }
+  clean.settings = normalizeSettings(migrated.settings);
 
   const sourceDays = migrated.days && typeof migrated.days === 'object' && !Array.isArray(migrated.days)
     ? migrated.days
@@ -192,6 +252,16 @@ export function normalizeState(raw) {
       .filter(Boolean)
       .slice(0, 40);
     if (goals.length > 0) clean.monthGoals[month] = goals;
+  }
+
+  const sourceBirthdays = Array.isArray(migrated.birthdays) ? migrated.birthdays : [];
+  const seenBirthdayIds = new Set();
+  for (const item of sourceBirthdays) {
+    const birthday = normalizeBirthday(item);
+    if (!birthday || seenBirthdayIds.has(birthday.id)) continue;
+    seenBirthdayIds.add(birthday.id);
+    clean.birthdays.push(birthday);
+    if (clean.birthdays.length >= 500) break;
   }
 
   return clean;
@@ -287,6 +357,7 @@ function readFromIdb(db) {
 
     const schemaRequest = tx.objectStore('meta').get('schema');
     const settingsRequest = tx.objectStore('meta').get('settings');
+    const birthdaysRequest = tx.objectStore('meta').get('birthdays');
     const daysRequest = tx.objectStore('days').getAll();
     const goalsRequest = tx.objectStore('monthGoals').getAll();
 
@@ -311,7 +382,10 @@ function readFromIdb(db) {
         updatedAt: schema.updatedAt || null,
         settings: settingsRequest.result && settingsRequest.result.value ? settingsRequest.result.value : {},
         days,
-        monthGoals
+        monthGoals,
+        birthdays: birthdaysRequest.result && Array.isArray(birthdaysRequest.result.value)
+          ? birthdaysRequest.result.value
+          : []
       });
     };
     tx.onerror = () => reject(tx.error || new Error('IndexedDB okunamadı.'));
@@ -346,6 +420,7 @@ function writeToIdb(db, record) {
 
       const metaStore = tx.objectStore('meta');
       metaStore.put({ key: 'settings', value: record.settings });
+      metaStore.put({ key: 'birthdays', value: record.birthdays });
       metaStore.put({ key: 'schema', version: SCHEMA_VERSION, updatedAt: record.updatedAt });
     } catch (error) {
       reject(error);
@@ -396,7 +471,8 @@ export async function saveState(state) {
     updatedAt,
     settings: clean.settings,
     days: clean.days,
-    monthGoals: clean.monthGoals
+    monthGoals: clean.monthGoals,
+    birthdays: clean.birthdays
   };
 
   const mirrorOk = writeLocalMirror(record);
@@ -440,7 +516,8 @@ export function buildBackup(state) {
     data: {
       settings: clean.settings,
       days: clean.days,
-      monthGoals: clean.monthGoals
+      monthGoals: clean.monthGoals,
+      birthdays: clean.birthdays
     }
   };
 }
@@ -466,7 +543,7 @@ export function parseBackup(jsonText) {
     ? payload.data
     : payload;
 
-  if (!data || typeof data !== 'object' || (!data.days && !data.monthGoals)) {
+  if (!data || typeof data !== 'object' || (!data.days && !data.monthGoals && !data.birthdays)) {
     throw new Error('Bu dosya bir Kağıt Ajanda yedeği gibi görünmüyor.');
   }
   if (data.days !== undefined && (typeof data.days !== 'object' || data.days === null || Array.isArray(data.days))) {
@@ -475,6 +552,9 @@ export function parseBackup(jsonText) {
   if (data.monthGoals !== undefined
     && (typeof data.monthGoals !== 'object' || data.monthGoals === null || Array.isArray(data.monthGoals))) {
     throw new Error('Yedekteki aylık hedefler geçersiz.');
+  }
+  if (data.birthdays !== undefined && !Array.isArray(data.birthdays)) {
+    throw new Error('Yedekteki doğum günü kayıtları geçersiz.');
   }
 
   return normalizeState({ ...data, schemaVersion: version });

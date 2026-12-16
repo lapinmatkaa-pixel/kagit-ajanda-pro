@@ -1,10 +1,14 @@
 /* Kağıt Ajanda Pro — Uygulama mantığı (Vanilla ES6+ modül)
- * Görünümler: Günlük sayfa, haftalık bakış, aylık takvim
+ * Görünümler: Günlük sayfa, haftalık bakış (3/5/7/14 gün), aylık takvim, yıllık ısı haritası
  * Özellikler: hızlı görev, Top 3, ruh hali/enerji, notlar, arama,
+ *              katmanlar, doğum günleri, esnek yineleme, hatırlatıcılar,
+ *              konferans araması, iCalendar (.ics) ve paylaşım,
  *              yedekleme, yazdırma/PDF, tema sistemi, PWA kaydı.
  */
 import {
   THEMES,
+  WEEK_SPANS,
+  TASK_LAYERS,
   createEmptyState,
   loadState,
   saveState,
@@ -32,6 +36,32 @@ import {
   ALMANAC_CATEGORY_META,
   getAlmanacForDate
 } from './almanac.js';
+import {
+  matchesRecurrence,
+  normalizeRecurrence,
+  recurrenceSummary
+} from './recurrence.js';
+import {
+  REMINDER_OPTIONS,
+  normalizeReminder,
+  reminderLabel,
+  buildEventDate,
+  reminderDateFor,
+  formatCountdown,
+  findNextEvent,
+  loadReminderStore,
+  saveReminderStore,
+  processDueReminders,
+  snoozeReminder,
+  reminderKey,
+  notificationPermission,
+  requestNotificationPermission,
+  showNativeNotification,
+  parseConferenceInfo,
+  buildSharePayload,
+  copyText
+} from './notifications.js';
+import { buildIcs, parseIcs } from './ics.js';
 
 /* ── Sabitler ──────────────────────────────────────────────── */
 
@@ -66,6 +96,20 @@ const WEEKDAYS_LONG = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe',
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 const MONTHS_SHORT = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 const TOP3_PLACEHOLDERS = ['Günün en önemli işi…', 'İkinci önceliğin…', 'Üçüncü önceliğin…'];
+const LAYER_META = {
+  personal: { label: 'Kişisel' },
+  work: { label: 'İş' },
+  family: { label: 'Aile' },
+  birthday: { label: 'Doğum Günleri' },
+  holiday: { label: 'Tatiller (FI/TR)' }
+};
+const LAYER_ORDER = ['personal', 'work', 'family', 'birthday', 'holiday'];
+const RECURRENCE_FREQ_LABELS = {
+  daily: 'Her gün',
+  weekly: 'Her hafta',
+  monthly: 'Her ay',
+  yearly: 'Her yıl'
+};
 const reducedMotion = window.matchMedia
   ? window.matchMedia('(prefers-reduced-motion: reduce)')
   : { matches: false };
@@ -79,9 +123,12 @@ const els = {
   viewDay: document.getElementById('view-day'),
   viewWeek: document.getElementById('view-week'),
   viewMonth: document.getElementById('view-month'),
+  viewYear: document.getElementById('view-year'),
+  bookPage: document.getElementById('book-page'),
   modalRoot: document.getElementById('modal-root'),
   toastRegion: document.getElementById('toast-region'),
   importFile: document.getElementById('import-file'),
+  importIcsFile: document.getElementById('import-ics-file'),
   printRoot: document.getElementById('print-root'),
   saveStatus: document.getElementById('save-status'),
   statusDot: document.getElementById('status-dot'),
@@ -103,6 +150,11 @@ let saveTimer = null;
 let saveRequestId = 0;
 let dragState = null;
 let lastSavedAt = null;
+let quickPeekDate = '';
+let lastPeek = { date: '', at: 0 };
+let swipeState = null;
+let reminderStore = { fired: {}, snoozed: {} };
+let activeReminders = [];
 
 /* Hava durumu durumu: konum, tahmin ve önbellek kaynağı */
 const weather = {
@@ -183,8 +235,29 @@ function startOfWeek(value) {
   return toDateStr(date);
 }
 
+function addYears(value, amount) {
+  const date = parseDateStr(value);
+  const day = date.getDate();
+  const month = date.getMonth();
+  date.setDate(1);
+  date.setFullYear(date.getFullYear() + amount);
+  date.setMonth(month);
+  const lastDay = new Date(date.getFullYear(), month + 1, 0).getDate();
+  date.setDate(Math.min(day, lastDay));
+  return toDateStr(date);
+}
+
 function monthKeyOf(value) {
   return value.slice(0, 7);
+}
+
+function weekSpan() {
+  const value = Number(state.settings.weekSpan);
+  return WEEK_SPANS.includes(value) ? value : 7;
+}
+
+function calendarMode() {
+  return state.settings.calendarMode === 'bar' ? 'bar' : 'text';
 }
 
 function formatTime(date) {
@@ -214,9 +287,10 @@ function formatMonthYear(value) {
   return `${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 }
 
-function formatWeekRange(startValue) {
+function formatDateRange(startValue, count = 7) {
+  if (count <= 1) return formatFullDate(startValue);
   const start = parseDateStr(startValue);
-  const end = parseDateStr(addDays(startValue, 6));
+  const end = parseDateStr(addDays(startValue, count - 1));
   if (start.getFullYear() !== end.getFullYear()) {
     return `${start.getDate()} ${MONTHS[start.getMonth()]} ${start.getFullYear()} – ${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`;
   }
@@ -224,6 +298,10 @@ function formatWeekRange(startValue) {
     return `${start.getDate()} ${MONTHS[start.getMonth()]} – ${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`;
   }
   return `${start.getDate()} – ${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`;
+}
+
+function formatWeekRange(startValue) {
+  return formatDateRange(startValue, 7);
 }
 
 function formatDateTime(value) {
@@ -269,6 +347,139 @@ function ensureDay(date) {
   return state.days[date];
 }
 
+/* ── Katmanlar, yineleme ve doğum günleri ─────────────────── */
+
+function isLayerVisible(layerKey) {
+  return !state.settings.layers || state.settings.layers[layerKey] !== false;
+}
+
+function layerLabel(layerKey) {
+  return LAYER_META[layerKey] ? LAYER_META[layerKey].label : LAYER_META.personal.label;
+}
+
+function taskLayer(task) {
+  return TASK_LAYERS.includes(task && task.layer) ? task.layer : 'personal';
+}
+
+function allRecurringMasters() {
+  const masters = [];
+  for (const [originDate, day] of Object.entries(state.days)) {
+    if (!day || !Array.isArray(day.tasks)) continue;
+    for (const task of day.tasks) {
+      if (task && task.recurrence) masters.push({ task, originDate });
+    }
+  }
+  return masters;
+}
+
+/** Başka günlerdeki ana görevlerden bu tarihe düşen sanal tekrarları üretir. */
+function virtualOccurrencesForDate(date, masters = null) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+  const list = [];
+  const existingOriginIds = new Set((state.days[date]?.tasks || [])
+    .map((task) => task.recurrenceOriginId)
+    .filter(Boolean));
+  for (const { task: master, originDate } of (masters || allRecurringMasters())) {
+    if (originDate === date) continue;
+    if (existingOriginIds.has(master.id)) continue;
+    if (!matchesRecurrence(master.recurrence, originDate, date)) continue;
+    list.push({
+      ...master,
+      id: `${master.id}~~${date}`,
+      virtual: true,
+      recurrenceOriginId: master.id,
+      recurrenceOriginDate: originDate,
+      status: 'todo',
+      completedAt: null,
+      migratedFrom: null,
+      migratedTo: null
+    });
+  }
+  return list;
+}
+
+/** Gerçek görevler + tekrar sanal kopyaları. */
+function getTasksForDate(date, masters = null) {
+  const actual = state.days[date] && Array.isArray(state.days[date].tasks) ? state.days[date].tasks : [];
+  const virtual = virtualOccurrencesForDate(date, masters);
+  return [...actual, ...virtual];
+}
+
+/** Görünür katmanlardaki görevler (istatistik ve şablonlar için). */
+function getVisibleTasksForDate(date, masters = null) {
+  return getTasksForDate(date, masters).filter((task) => isLayerVisible(taskLayer(task)));
+}
+
+function taskLookup(date, taskId) {
+  const actual = state.days[date]?.tasks.find((task) => task.id === taskId);
+  if (actual) return actual;
+  return virtualOccurrencesForDate(date).find((task) => task.id === taskId) || null;
+}
+
+/** Sanal tekrarı o güne gerçek kopya olarak yazar. */
+function materializeRecurringOccurrence(date, taskId) {
+  const actual = state.days[date]?.tasks.find((task) => task.id === taskId);
+  if (actual) return actual;
+  const virtual = virtualOccurrencesForDate(date).find((task) => task.id === taskId);
+  if (!virtual) return null;
+  const day = ensureDay(date);
+  const already = day.tasks.find((task) => task.recurrenceOriginId === virtual.recurrenceOriginId && task.recurrenceOriginDate === date);
+  if (already) return already;
+  const copy = {
+    ...virtual,
+    id: makeId('task'),
+    virtual: false,
+    date,
+    recurrence: null,
+    status: 'todo',
+    completedAt: null,
+    createdAt: new Date().toISOString()
+  };
+  delete copy.virtual;
+  day.tasks.push(copy);
+  return copy;
+}
+
+function excludeRecurringDate(task, date) {
+  if (!task || !task.recurrenceOriginId || !task.recurrenceOriginDate) return;
+  const master = state.days[task.recurrenceOriginDate]?.tasks.find((candidate) => candidate.id === task.recurrenceOriginId);
+  if (!master || !master.recurrence) return;
+  master.recurrence = normalizeRecurrence({
+    ...master.recurrence,
+    exdates: [...(master.recurrence.exdates || []), date]
+  });
+}
+
+function birthdayDateInYear(birthday, year) {
+  if (!birthday || !birthday.birthDate) return '';
+  const [birthYear, month, day] = birthday.birthDate.split('-').map(Number);
+  if (year < birthYear) return '';
+  const lastDay = new Date(year, month, 0).getDate();
+  const safeDay = Math.min(day, lastDay);
+  return `${year}-${pad2(month)}-${pad2(safeDay)}`;
+}
+
+function birthdaysForDate(date, { ignoreLayer = false } = {}) {
+  if (!ignoreLayer && !isLayerVisible('birthday')) return [];
+  const year = parseDateStr(date).getFullYear();
+  const matched = [];
+  for (const birthday of state.birthdays || []) {
+    if (birthdayDateInYear(birthday, year) !== date) continue;
+    const birthYear = Number(birthday.birthDate.slice(0, 4));
+    const age = Math.max(0, year - birthYear);
+    matched.push({
+      ...birthday,
+      age,
+      ageLabel: age === 0 ? 'Bugün doğdu' : `${age} yaşına giriyor`
+    });
+  }
+  return matched;
+}
+
+function hasBirthdayOn(date) {
+  return birthdaysForDate(date).length > 0;
+}
+
 function dayHasContent(day) {
   if (!day) return false;
   return day.tasks.length > 0
@@ -296,12 +507,14 @@ function sortTasks(tasks) {
   return [...tasks].sort(taskSort);
 }
 
-function getDayStats(day) {
+function getDayStats(day, dateOverride = '') {
+  const date = dateOverride || (day && day.date) || '';
+  const tasks = date ? getVisibleTasksForDate(date) : ((day && day.tasks) || []);
   let done = 0;
   let todo = 0;
   let postponed = 0;
   let cancelled = 0;
-  for (const task of day.tasks) {
+  for (const task of tasks) {
     if (task.status === 'done') done += 1;
     else if (task.status === 'todo') todo += 1;
     else if (task.status === 'postponed') postponed += 1;
@@ -320,10 +533,11 @@ function moodFor(value) {
 
 /** Günlük özet cümlesini görev, hedef ve ruh hali verisinden üretir. */
 function summarySentence(day) {
-  const stats = getDayStats(day);
+  const stats = getDayStats(day, day.date);
+  const dayTasks = getVisibleTasksForDate(day.date);
   let taskLine = '';
 
-  if (day.tasks.length === 0) {
+  if (dayTasks.length === 0) {
     taskLine = 'Bugün için henüz görev yok. Küçük bir adımla başla.';
   } else if (stats.total === 0) {
     taskLine = 'Bugünkü görevlerin tümü iptal edildi. Yarın yeni bir sayfa açılır.';
@@ -586,6 +800,15 @@ function parseQuickAdd(rawValue) {
   takePriority(/(?:^|\s)!(?:orta|medium|normal|2)(?=\s|$)/giu, 'medium');
   takePriority(/(?:^|\s)!(?:düşük|dusuk|low|3)(?=\s|$)/giu, 'low');
 
+  let layer = 'personal';
+  rest = rest.replace(/(?:^|\s)@(kişisel|kisisel|iş|is|aile)(?=\s|$)/giu, (match, rawLayer) => {
+    const key = rawLayer.toLocaleLowerCase('tr-TR');
+    if (key === 'iş' || key === 'is') layer = 'work';
+    else if (key === 'aile') layer = 'family';
+    else layer = 'personal';
+    return ' ';
+  });
+
   const tags = [];
   rest = rest.replace(/(?:^|\s)#([\p{L}\p{N}_-]+)/giu, (match, tag) => {
     tags.push(tag);
@@ -594,7 +817,7 @@ function parseQuickAdd(rawValue) {
 
   const cleanText = rest.replace(/\s+/g, ' ').trim();
   if (!cleanText) return null;
-  return { text: cleanText, time, priority, tags: uniqueTags(tags) };
+  return { text: cleanText, time, priority, tags: uniqueTags(tags), layer };
 }
 
 /* ── Görev işlemleri ───────────────────────────────────────── */
@@ -605,7 +828,20 @@ function findTask(date, taskId) {
   return day.tasks.find((task) => task.id === taskId) || null;
 }
 
-function addTask(date, { text: rawText, time = null, priority = 'medium', tags = [], status = 'todo' }) {
+function addTask(date, {
+  text: rawText,
+  time = null,
+  priority = 'medium',
+  tags = [],
+  status = 'todo',
+  layer = 'personal',
+  location = '',
+  note = '',
+  recurrence = null,
+  reminder = null,
+  recurrenceOriginId = null,
+  recurrenceOriginDate = null
+}) {
   const cleanText = String(rawText ?? '').trim();
   if (!cleanText) return null;
   const day = ensureDay(date);
@@ -617,6 +853,13 @@ function addTask(date, { text: rawText, time = null, priority = 'medium', tags =
     status: STATUSES[status] ? status : 'todo',
     time: time || null,
     tags: uniqueTags(tags),
+    layer: TASK_LAYERS.includes(layer) ? layer : 'personal',
+    location: String(location ?? '').trim().slice(0, 300),
+    note: String(note ?? '').slice(0, 2000),
+    recurrence: normalizeRecurrence(recurrence),
+    recurrenceOriginId: recurrenceOriginId || null,
+    recurrenceOriginDate: recurrenceOriginDate || null,
+    reminder: normalizeReminder(reminder),
     createdAt: now,
     completedAt: status === 'done' ? now : null,
     migratedTo: null,
@@ -648,7 +891,7 @@ function reopenTask(task) {
 }
 
 function toggleTaskDone(date, taskId) {
-  const task = findTask(date, taskId);
+  const task = findTask(date, taskId) || materializeRecurringOccurrence(date, taskId);
   if (!task) return;
   if (task.status === 'todo') {
     task.status = 'done';
@@ -662,14 +905,14 @@ function toggleTaskDone(date, taskId) {
 }
 
 function restoreTask(date, taskId) {
-  const task = findTask(date, taskId);
+  const task = findTask(date, taskId) || materializeRecurringOccurrence(date, taskId);
   if (!task || task.status === 'todo') return;
   reopenTask(task);
   commit('Görev geri alındı.', 'success');
 }
 
 function cancelTask(date, taskId) {
-  const task = findTask(date, taskId);
+  const task = findTask(date, taskId) || materializeRecurringOccurrence(date, taskId);
   if (!task) return;
   if (task.status !== 'todo') {
     showToast('Yalnızca açık görevler iptal edilebilir.', 'info');
@@ -683,8 +926,12 @@ function cancelTask(date, taskId) {
 /** Açık bir görevi hedef güne taşır: kaynakta '›' (ertelendi), hedefte yeni açık görev oluşturur. */
 function migrateTask(fromDate, taskId, toDate) {
   if (!toDate || toDate === fromDate) return null;
-  const sourceDay = state.days[fromDate];
-  const task = sourceDay ? sourceDay.tasks.find((candidate) => candidate.id === taskId) : null;
+  let sourceDay = state.days[fromDate];
+  let task = sourceDay ? sourceDay.tasks.find((candidate) => candidate.id === taskId) : null;
+  if (!task) {
+    task = materializeRecurringOccurrence(fromDate, taskId);
+    sourceDay = state.days[fromDate];
+  }
   if (!task || task.status !== 'todo') return null;
 
   task.status = 'postponed';
@@ -699,6 +946,13 @@ function migrateTask(fromDate, taskId, toDate) {
     status: 'todo',
     time: task.time,
     tags: [...task.tags],
+    layer: taskLayer(task),
+    location: task.location || '',
+    note: task.note || '',
+    recurrence: null,
+    recurrenceOriginId: null,
+    recurrenceOriginDate: null,
+    reminder: task.reminder,
     createdAt: new Date().toISOString(),
     completedAt: null,
     migratedTo: null,
@@ -709,7 +963,7 @@ function migrateTask(fromDate, taskId, toDate) {
 }
 
 function carryTask(fromDate, taskId, toDate = addDays(fromDate, 1)) {
-  const task = findTask(fromDate, taskId);
+  const task = findTask(fromDate, taskId) || materializeRecurringOccurrence(fromDate, taskId);
   if (!task) return false;
   if (task.status !== 'todo') {
     showToast('Yalnızca açık görevler aktarılabilir.', 'info');
@@ -725,7 +979,7 @@ function carryTask(fromDate, taskId, toDate = addDays(fromDate, 1)) {
 function carryAllPending(fromDate) {
   const day = state.days[fromDate];
   if (!day) return;
-  const pending = day.tasks.filter((task) => task.status === 'todo');
+  const pending = getVisibleTasksForDate(fromDate).filter((task) => task.status === 'todo');
   if (pending.length === 0) {
     showToast('Aktarılacak açık görev yok.', 'info');
     return;
@@ -742,9 +996,10 @@ function carryAllPending(fromDate) {
 function deleteTask(date, taskId) {
   const day = state.days[date];
   if (!day) return;
-  const before = day.tasks.length;
+  const target = day.tasks.find((task) => task.id === taskId);
+  if (!target) return;
   day.tasks = day.tasks.filter((task) => task.id !== taskId);
-  if (day.tasks.length === before) return;
+  excludeRecurringDate(target, date);
   cleanupDay(date);
   closeModal();
   commit('Görev silindi.', 'info');
@@ -815,6 +1070,7 @@ function deleteMonthGoal(month, goalId) {
 /* ── Görünüm boyama ────────────────────────────────────────── */
 
 function paint({ animate = false } = {}) {
+  closeQuickPeek({ silent: true });
   const today = todayStr();
   if (els.brandDate) els.brandDate.textContent = `Bugün: ${formatLongWithDay(today)}`;
 
@@ -829,7 +1085,7 @@ function paint({ animate = false } = {}) {
     else button.removeAttribute('aria-current');
   }
 
-  const views = { day: els.viewDay, week: els.viewWeek, month: els.viewMonth };
+  const views = { day: els.viewDay, week: els.viewWeek, month: els.viewMonth, year: els.viewYear };
   for (const [name, element] of Object.entries(views)) {
     if (!element) continue;
     const active = name === currentView;
@@ -840,7 +1096,8 @@ function paint({ animate = false } = {}) {
     const previousScroll = name === 'week' ? (element.querySelector('.week-board')?.scrollLeft || 0) : 0;
     if (name === 'day') element.innerHTML = dayTemplate();
     else if (name === 'week') element.innerHTML = weekTemplate();
-    else element.innerHTML = monthTemplate();
+    else if (name === 'month') element.innerHTML = monthTemplate();
+    else element.innerHTML = yearTemplate();
 
     if (name === 'week' && previousScroll > 0) {
       const board = element.querySelector('.week-board');
@@ -853,6 +1110,7 @@ function paint({ animate = false } = {}) {
     }
   }
 
+  tickCountdowns();
   if (pendingFocus) {
     const focusId = pendingFocus;
     pendingFocus = null;
@@ -870,7 +1128,7 @@ function paint({ animate = false } = {}) {
 }
 
 function switchView(view) {
-  if (!['day', 'week', 'month'].includes(view)) return;
+  if (!['day', 'week', 'month', 'year'].includes(view)) return;
   currentView = view;
   paint({ animate: true });
   window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
@@ -886,8 +1144,141 @@ function dateJumpTemplate(value) {
   </label>`;
 }
 
+/* ── Katman favori çubuğu ──────────────────────────────────── */
+
+function layerBarTemplate() {
+  const chips = LAYER_ORDER.map((key) => {
+    const visible = isLayerVisible(key);
+    const label = LAYER_META[key].label;
+    return `<button class="layer-chip layer-chip-${key}${visible ? '' : ' is-off'}" type="button" data-action="toggle-layer" data-layer="${key}" aria-pressed="${visible}" title="${visible ? 'Gizle' : 'Göster'}: ${escapeHtml(label)}">
+      <i class="layer-dot layer-dot-${key}" aria-hidden="true"></i><span>${escapeHtml(label)}</span>
+    </button>`;
+  }).join('');
+  return `<div class="layer-bar" role="group" aria-label="Takvim katmanları ve favoriler">
+    <span class="layer-bar-title">${icon('layers')} Katmanlar</span>
+    <div class="layer-chips">${chips}</div>
+    <button class="layer-bday-btn" type="button" data-action="open-birthday-modal" title="Doğum günü ekle veya yönet">${icon('cake')}<span>Doğum Günü</span></button>
+  </div>`;
+}
+
+/* ── Geri sayım ve hatırlatıcı şablonları ─────────────────── */
+
+function notificationButtonLabel() {
+  const permission = notificationPermission();
+  if (permission === 'granted') return 'Bildirimler açık';
+  if (permission === 'denied') return 'Bildirim engelli';
+  if (permission === 'unsupported') return 'Bildirim desteklenmiyor';
+  return 'Bildirimleri Aç';
+}
+
+function notificationButtonTemplate() {
+  const permission = notificationPermission();
+  const label = notificationButtonLabel();
+  return `<button class="btn btn-soft btn-sm countdown-notify${permission === 'granted' ? ' is-granted' : ''}" type="button" data-action="request-notifications" title="Tarayıcı bildirim izni">${icon('bell')} ${escapeHtml(label)}</button>`;
+}
+
+function upcomingEvent(now = new Date()) {
+  const masters = allRecurringMasters();
+  const today = toDateStr(now);
+  for (let offset = 0; offset <= 120; offset += 1) {
+    const date = addDays(today, offset);
+    const tasks = getTasksForDate(date, masters)
+      .filter((task) => task.time && task.status === 'todo' && buildEventDate(date, task.time));
+    tasks.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+    for (const task of tasks) {
+      const at = buildEventDate(date, task.time);
+      if (offset === 0 && at.getTime() < now.getTime()) continue;
+      return {
+        key: `${date}|${task.id}`,
+        id: task.id,
+        date,
+        time: task.time,
+        title: task.text,
+        reminder: task.reminder,
+        task,
+        at
+      };
+    }
+  }
+  return null;
+}
+
+function countdownBarTemplate() {
+  const now = new Date();
+  const event = upcomingEvent(now);
+  const notifyBtn = notificationButtonTemplate();
+  if (!event) {
+    return `<section class="countdown-bar is-empty" data-countdown-bar aria-label="Yaklaşan etkinlik geri sayımı">
+      <div class="countdown-main">
+        <span class="countdown-icon" aria-hidden="true">${icon('clock')}</span>
+        <div class="countdown-text"><p class="overline">Sıradaki Etkinlik</p><p class="countdown-title"><strong>Yaklaşan etkinlik yok</strong><span class="countdown-when">Saatli bir görev eklediğinde burada geri sayılır.</span></p></div>
+      </div>
+      <div class="countdown-side">${notifyBtn}</div>
+    </section>`;
+  }
+  const ms = event.at.getTime() - now.getTime();
+  const dateText = event.date === todayStr() ? 'Bugün' : formatShortDate(event.date);
+  const reminderText = event.reminder !== null && event.reminder !== undefined ? ` · ${reminderLabel(event.reminder)}` : '';
+  return `<section class="countdown-bar" data-countdown-bar data-event-date="${event.date}" data-event-time="${event.time}" aria-label="Yaklaşan etkinlik geri sayımı">
+    <div class="countdown-main">
+      <span class="countdown-icon" aria-hidden="true">${icon('clock')}</span>
+      <div class="countdown-text">
+        <p class="overline">Sıradaki Etkinlik</p>
+        <p class="countdown-title"><strong>${escapeHtml(event.title)}</strong><span class="countdown-when">${escapeHtml(dateText)} · ${event.time}${reminderText}</span></p>
+      </div>
+    </div>
+    <div class="countdown-side">
+      <span class="countdown-value${ms >= 0 && ms < 600000 ? ' is-soon' : ''}" data-countdown data-date="${event.date}" data-time="${event.time}">${escapeHtml(formatCountdown(ms))}</span>
+      ${notifyBtn}
+    </div>
+  </section>`;
+}
+
+function reminderAlertTemplate() {
+  if (activeReminders.length === 0) return '';
+  return activeReminders.map((item) => `<div class="reminder-alert" role="alert" data-reminder-key="${escapeHtml(item.key)}">
+    <div class="reminder-alert-main">
+      <span class="reminder-alert-icon" aria-hidden="true">${icon('bell')}</span>
+      <div><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(formatShortDate(item.date))} · ${escapeHtml(item.time)} · Hatırlatıcı zamanı</span></div>
+    </div>
+    <div class="reminder-alert-actions">
+      <button class="btn btn-soft btn-sm" type="button" data-action="snooze-reminder" data-key="${escapeHtml(item.key)}" data-minutes="10">10 dk ertele</button>
+      <button class="btn btn-soft btn-sm" type="button" data-action="snooze-reminder" data-key="${escapeHtml(item.key)}" data-minutes="60">1 saat ertele</button>
+      <button class="btn btn-ink btn-sm" type="button" data-action="dismiss-reminder" data-key="${escapeHtml(item.key)}">Kapat</button>
+    </div>
+  </div>`).join('');
+}
+
+function refreshReminderSlot() {
+  const slot = document.querySelector('[data-reminder-slot]');
+  if (slot) slot.innerHTML = reminderAlertTemplate();
+}
+
+function birthdayBannerTemplate(date) {
+  const list = birthdaysForDate(date);
+  if (list.length === 0) return '';
+  return `<section class="sheet-card birthday-banner" data-card="birthdays" aria-label="Doğum günleri">
+    <div class="birthday-head">
+      <span class="birthday-icon" aria-hidden="true">${icon('cake')}</span>
+      <div class="birthday-body">
+        <p class="overline">Doğum Günü</p>
+        ${list.map((item) => `<p class="birthday-line"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.ageLabel)}</span></p>`).join('')}
+        ${list.filter((item) => item.note).map((item) => `<p class="birthday-note">${escapeHtml(item.note)}</p>`).join('')}
+      </div>
+    </div>
+  </section>`;
+}
+
+function weekBirthdayTemplate(date) {
+  const list = birthdaysForDate(date);
+  if (list.length === 0) return '';
+  return `<div class="week-birthdays">${list.map((item) => `<span class="week-bday-tag" title="${escapeHtml(`${item.name} · ${item.ageLabel}`)}">${icon('cake')} <span>${escapeHtml(item.name)} ${item.age}</span></span>`).join('')}</div>`;
+}
+
 function taskMetaHtml(task) {
   const chips = [];
+  const layer = taskLayer(task);
+  chips.push(`<span class="meta-chip layer-tag layer-tag-${layer}"><i class="layer-dot layer-dot-${layer}" aria-hidden="true"></i>${escapeHtml(layerLabel(layer))}</span>`);
   if (task.priority === 'high') chips.push('<span class="meta-chip prio-chip prio-chip-high">Yüksek</span>');
   else if (task.priority === 'low') chips.push('<span class="meta-chip prio-chip prio-chip-low">Düşük</span>');
 
@@ -906,6 +1297,36 @@ function taskMetaHtml(task) {
   return chips.length > 0 ? `<div class="task-meta">${chips.join('')}</div>` : '';
 }
 
+function taskExtrasHtml(task, date) {
+  const conf = parseConferenceInfo(task);
+  const extras = [];
+  const recurrenceText = task.recurrence
+    ? recurrenceSummary(task.recurrence, task.recurrenceOriginDate || date)
+    : '';
+  if (task.location) {
+    extras.push(`<span class="task-extra task-place">${icon('pin')} <span>${escapeHtml(task.location)}</span></span>`);
+  }
+  if (recurrenceText) {
+    extras.push(`<span class="task-extra task-rec">${icon('repeat')} <span>${escapeHtml(recurrenceText)}</span></span>`);
+  }
+  if (task.reminder !== null && task.reminder !== undefined) {
+    extras.push(`<span class="task-extra task-rem">${icon('bell')} <span>${escapeHtml(reminderLabel(task.reminder))}</span></span>`);
+  }
+  if (conf) {
+    if (conf.url) {
+      extras.push(`<a class="task-extra task-conf-link" href="${escapeHtml(conf.url)}" target="_blank" rel="noopener noreferrer">${icon('video')} <span>Katıl</span></a>`);
+    }
+    if (conf.telUri && conf.phone) {
+      extras.push(`<a class="task-extra task-conf-call" href="${escapeHtml(conf.telUri)}" title="${escapeHtml(conf.telUri)}">${icon('phone')} <span>Ara${conf.pin ? ` · PIN ${escapeHtml(conf.pin)}` : ''}</span></a>`);
+    }
+    if (conf.copyValue) {
+      extras.push(`<button class="task-extra task-conf-copy" type="button" data-action="copy-text" data-copy="${escapeHtml(conf.copyValue)}" data-copy-label="${escapeHtml(conf.copyLabel || 'Kopyala')}" title="${escapeHtml(conf.copyLabel || 'Kopyala')}">${icon('copy')} <span>${escapeHtml(conf.copyLabel || 'Kopyala')}</span></button>`);
+    }
+  }
+  extras.push(`<button class="task-extra task-share-btn" type="button" data-action="share-task" data-date="${date}" data-task-id="${escapeHtml(task.id)}" title="Etkinliği paylaş" aria-label="${escapeHtml(task.text)} görevini paylaş">${icon('share')} <span>Paylaş</span></button>`);
+  return `<div class="task-extras">${extras.join('')}</div>`;
+}
+
 /* ── Günlük sayfa: görev kartı ─────────────────────────────── */
 
 function taskCardTemplate(task, date) {
@@ -918,11 +1339,12 @@ function taskCardTemplate(task, date) {
     : task.status === 'done' ? 'Görevi yeniden aç' : 'Görevi geri al ve yeniden aç';
   const markTitle = task.status === 'todo' ? 'Tamamla (×)' : 'Geri al';
 
-  return `<article class="task-card state-${task.status} prio-${task.priority}" data-task-id="${taskId}" data-date="${date}">
+  return `<article class="task-card state-${task.status} prio-${task.priority} layer-${taskLayer(task)}${task.virtual ? ' is-recurring-instance' : ''}" data-task-id="${taskId}" data-date="${date}">
     <button class="bujo-mark" type="button" data-action="toggle-task" data-date="${date}" data-task-id="${taskId}" aria-label="${safeText} — ${markLabel}" title="${markTitle}">${status.mark}</button>
     <div class="task-main">
       <button class="task-text" type="button" data-action="edit-task" data-date="${date}" data-task-id="${taskId}" title="Düzenlemek için tıkla">${safeText}</button>
       ${taskMetaHtml(task)}
+      ${taskExtrasHtml(task, date)}
     </div>
     <div class="task-quick">
       ${task.status === 'todo' ? `<button class="task-icon-btn task-carry" type="button" data-action="carry-task" data-date="${date}" data-task-id="${taskId}" data-to="${nextDate}" title="Yarına aktar (${formatShortDate(nextDate)})" aria-label="${safeText} görevini ${formatShortDate(nextDate)} tarihine aktar">${icon('arrow-right')}</button>
@@ -978,7 +1400,7 @@ function moodCardTemplate(day) {
 }
 
 function summaryCardTemplate(day) {
-  const stats = getDayStats(day);
+  const stats = getDayStats(day, day.date);
   return `<section class="sheet-card summary-card" data-card="summary">
     <div class="card-head"><div><p class="overline">Günlük Özet</p><h3>Günün Bilançosu</h3></div></div>
     <div class="summary-top">
@@ -1011,7 +1433,7 @@ function notesCardTemplate(day) {
 /* ── Günlük sayfa: saatlik plan ────────────────────────────── */
 
 function unscheduledTemplate(day, date) {
-  const tasks = sortTasks(day.tasks.filter((task) => !task.time));
+  const tasks = sortTasks(getVisibleTasksForDate(date).filter((task) => !task.time));
   return `<div class="unscheduled${tasks.length === 0 ? ' is-empty' : ''}">
     <div class="unscheduled-head">
       <div class="unscheduled-title"><span class="unsched-mark" aria-hidden="true">•</span><span>Saatsiz görevler</span><span class="count-badge">${tasks.length}</span></div>
@@ -1026,9 +1448,10 @@ function unscheduledTemplate(day, date) {
 function timelineTemplate(day, date, isToday) {
   const now = new Date();
   const currentHour = now.getHours();
+  const dayTasks = getVisibleTasksForDate(date);
   const rows = HOURS.map((hour) => {
     const time = `${pad2(hour)}:00`;
-    const tasks = sortTasks(day.tasks.filter((task) => task.time && Number(task.time.slice(0, 2)) === hour));
+    const tasks = sortTasks(dayTasks.filter((task) => task.time && Number(task.time.slice(0, 2)) === hour));
     const isNow = isToday && currentHour === hour;
     return `<div class="time-row${tasks.length > 0 ? ' has-tasks' : ''}${isNow ? ' is-now' : ''}" data-hour="${time}">
       <div class="time-label" aria-hidden="true">${time}</div>
@@ -1053,6 +1476,7 @@ function dayTemplate() {
   const now = new Date();
 
   return `<div class="view-inner day-view">
+    ${layerBarTemplate()}
     <div class="view-toolbar day-toolbar">
       <div class="date-nav">
         <button class="icon-btn nav-arrow" type="button" data-action="prev-day" aria-label="Önceki gün" title="Önceki gün">${icon('chevron-left')}</button>
@@ -1071,6 +1495,13 @@ function dayTemplate() {
     </div>
 
     <div class="alm-slot" data-wx-strip>${almanacWeatherStripTemplate(date)}</div>
+
+    <div class="day-live-row">
+      ${countdownBarTemplate()}
+      <div class="reminder-slot" data-reminder-slot>${reminderAlertTemplate()}</div>
+    </div>
+
+    ${birthdayBannerTemplate(date)}
 
     <form class="quick-add" id="day-quick-form" data-date="${date}" autocomplete="off">
       <span class="quick-mark" aria-hidden="true">•</span>
@@ -1114,26 +1545,26 @@ function weekTaskTemplate(task, date) {
   const tagTitle = task.tags.length > 0 ? ` • #${task.tags.join(' #')}` : '';
   const fullTitle = `${task.text}${tagTitle} — düzenlemek için tıkla`;
 
-  return `<div class="week-task state-${task.status} prio-${task.priority}" data-action="edit-task" data-date="${date}" data-task-id="${taskId}" data-week-task${task.status === 'todo' ? ' draggable="true"' : ''} tabindex="0" role="button" title="${escapeHtml(fullTitle)}" aria-label="${safeText}, ${status.label}">
+  return `<div class="week-task state-${task.status} prio-${task.priority} layer-${taskLayer(task)}${task.virtual ? ' is-recurring-instance' : ''}" data-action="edit-task" data-date="${date}" data-task-id="${taskId}" data-week-task${task.status === 'todo' ? ' draggable="true"' : ''} tabindex="0" role="button" title="${escapeHtml(fullTitle)}" aria-label="${safeText}, ${status.label}">
     <span class="week-bullet" aria-hidden="true">${status.mark}</span>
     <span class="week-task-text">${task.time ? `<span class="week-task-time">${task.time}</span> ` : ''}${safeText}</span>
     ${task.status === 'todo' ? `<button class="week-carry-btn" type="button" data-action="carry-task" data-date="${date}" data-task-id="${taskId}" data-to="${nextDate}" title="Ertesi güne aktar (${formatShortDate(nextDate)})" aria-label="${safeText} görevini ${formatShortDate(nextDate)} tarihine aktar">${icon('arrow-right')}</button>` : ''}
   </div>`;
 }
 
-function weekCardTemplate(date, today) {
+function weekCardTemplate(date, today, masters = null) {
   const day = getDay(date);
   const isToday = date === today;
   const isSelected = date === selectedDate;
-  const stats = getDayStats(day);
+  const stats = getDayStats(day, date);
   const mood = moodFor(day.mood);
-  const tasks = sortTasks(day.tasks);
+  const tasks = sortTasks(getVisibleTasksForDate(date, masters));
   const goals = day.top3.filter((goal) => goal.text.trim() !== '');
-  const pending = day.tasks.filter((task) => task.status === 'todo').length;
+  const pending = tasks.filter((task) => task.status === 'todo').length;
   const hasNotes = day.notes.trim() !== '';
   const parsed = parseDateStr(date);
   const weekday = WEEKDAYS_SHORT[(parsed.getDay() + 6) % 7];
-  const almanacEntries = getAlmanacForDate(date);
+  const almanacEntries = isLayerVisible('holiday') ? getAlmanacForDate(date) : [];
 
   const goalMarkup = goals.length > 0
     ? `<ul class="week-goal-list">${goals.map((goal) => `
@@ -1159,6 +1590,7 @@ function weekCardTemplate(date, today) {
       </div>
       <div class="week-wx" data-wx-week="${date}">${weekWeatherTemplate(date)}</div>
       ${almanacEntries.length > 0 ? `<div class="week-almanac">${almanacEntries.map(weekAlmanacTagTemplate).join('')}</div>` : ''}
+      ${weekBirthdayTemplate(date)}
     </header>
 
     <div class="week-progress-row">
@@ -1190,29 +1622,34 @@ function weekCardTemplate(date, today) {
 }
 
 function weekTemplate() {
-  const weekStart = startOfWeek(selectedDate);
+  const span = weekSpan();
+  const viewStart = span < 7 ? selectedDate : startOfWeek(selectedDate);
   const today = todayStr();
-  const days = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
+  const masters = allRecurringMasters();
+  const days = Array.from({ length: span }, (_, index) => addDays(viewStart, index));
   let done = 0;
   let total = 0;
   for (const date of days) {
-    const stats = getDayStats(getDay(date));
+    const stats = getDayStats(getDay(date), date);
     done += stats.done;
     total += stats.total;
   }
 
-  const cards = days.map((date) => weekCardTemplate(date, today)).join('');
+  const cards = days.map((date) => weekCardTemplate(date, today, masters)).join('');
+  const spanButtons = WEEK_SPANS.map((value) => `<button class="seg-btn${value === span ? ' is-active' : ''}" type="button" data-action="set-week-span" data-span="${value}" aria-pressed="${value === span}">${value} Gün</button>`).join('');
+  const cols = span === 14 ? 7 : span;
 
   return `<div class="view-inner week-view">
+    ${layerBarTemplate()}
     <div class="view-toolbar week-toolbar">
       <div class="date-nav">
-        <button class="icon-btn nav-arrow" type="button" data-action="prev-week" aria-label="Önceki hafta" title="Önceki hafta">${icon('chevron-left')}</button>
+        <button class="icon-btn nav-arrow" type="button" data-action="prev-week" aria-label="Önceki ${span} gün" title="Önceki ${span} gün">${icon('chevron-left')}</button>
         <div class="date-heading">
           <p class="overline">Haftalık Bakış</p>
-          <h2 class="date-title">${formatWeekRange(weekStart)}</h2>
-          <p class="date-sub">Pazartesi – Pazar · 7 gün tek bakışta</p>
+          <h2 class="date-title">${formatDateRange(viewStart, span)}</h2>
+          <p class="date-sub">${span === 7 ? 'Pazartesi – Pazar' : `${span} günlük görünüm`} · ${span} gün tek bakışta</p>
         </div>
-        <button class="icon-btn nav-arrow" type="button" data-action="next-week" aria-label="Sonraki hafta" title="Sonraki hafta">${icon('chevron-right')}</button>
+        <button class="icon-btn nav-arrow" type="button" data-action="next-week" aria-label="Sonraki ${span} gün" title="Sonraki ${span} gün">${icon('chevron-right')}</button>
         <button class="btn btn-soft btn-today" type="button" data-action="go-this-week">Bu Hafta</button>
       </div>
       <div class="toolbar-actions">
@@ -1221,12 +1658,17 @@ function weekTemplate() {
       </div>
     </div>
 
-    <div class="week-topline">
-      <p class="week-hint">${icon('sparkles')} Bir görevi başka bir güne sürükleyebilir veya okla ertesi güne aktarabilirsin.</p>
-      <span class="soft-chip week-progress">${icon('check')} Bu hafta ${done}/${total} görev tamamlandı</span>
+    <div class="view-options-row">
+      <div class="segmented week-span-control" role="group" aria-label="Görüntülenecek gün sayısı">${spanButtons}</div>
+      <span class="view-options-hint">${icon('columns')} ${span} gün yatayda</span>
     </div>
 
-    <div class="week-board" role="list" aria-label="Haftanın günleri">${cards}</div>
+    <div class="week-topline">
+      <p class="week-hint">${icon('sparkles')} Bir görevi başka bir güne sürükleyebilir veya okla ertesi güne aktarabilirsin.</p>
+      <span class="soft-chip week-progress">${icon('check')} Bu dönemde ${done}/${total} görev tamamlandı</span>
+    </div>
+
+    <div class="week-board${span === 14 ? ' is-span-14' : ''}" style="--week-cols:${cols}" role="list" aria-label="Seçili dönemin günleri">${cards}</div>
   </div>`;
 }
 
@@ -1240,12 +1682,12 @@ function getMonthStats(monthKey) {
   let activeDays = 0;
   for (const [date, day] of Object.entries(state.days)) {
     if (!date.startsWith(monthKey)) continue;
-    const stats = getDayStats(day);
+    const stats = getDayStats(day, date);
     done += stats.done;
     todo += stats.todo;
     postponed += stats.postponed;
     cancelled += stats.cancelled;
-    if (dayHasContent(day)) activeDays += 1;
+    if (dayHasContent(day) || stats.total > 0 || hasBirthdayOn(date)) activeDays += 1;
   }
   const total = done + todo + postponed;
   const goals = state.monthGoals[monthKey] || [];
@@ -1258,19 +1700,22 @@ function getMonthStats(monthKey) {
   };
 }
 
-function calendarCellTemplate(date, isOutside, today) {
+function calendarCellTemplate(date, isOutside, today, masters = null) {
   const day = getDay(date);
-  const stats = getDayStats(day);
+  const stats = getDayStats(day, date);
   const mood = moodFor(day.mood);
   const goals = day.top3.filter((goal) => goal.text.trim() !== '');
   const hasNotes = day.notes.trim() !== '';
-  const hasContent = dayHasContent(day);
+  const birthdays = birthdaysForDate(date);
+  const hasContent = dayHasContent(day) || stats.total > 0 || birthdays.length > 0;
   const isToday = date === today;
   const isSelected = date === selectedDate;
   const parsed = parseDateStr(date);
-  const almanacEntries = getAlmanacForDate(date);
+  const almanacEntries = isLayerVisible('holiday') ? getAlmanacForDate(date) : [];
   const hasFI = almanacEntries.some((entry) => entry.country === 'FI');
   const hasTR = almanacEntries.some((entry) => entry.country === 'TR');
+  const mode = calendarMode();
+  const tasks = getVisibleTasksForDate(date, masters);
 
   const markers = [];
   if (hasFI) markers.push('<span class="marker marker-alm-fi" title="Finlandiya özel günü"></span>');
@@ -1280,6 +1725,7 @@ function calendarCellTemplate(date, isOutside, today) {
   if (stats.postponed > 0) markers.push(`<span class="marker marker-postponed" title="${stats.postponed} ertelenen görev"></span>`);
   if (stats.cancelled > 0) markers.push(`<span class="marker marker-cancelled" title="${stats.cancelled} iptal edilen görev"></span>`);
   if (hasNotes) markers.push('<span class="marker marker-note" title="Gün notu var"></span>');
+  if (birthdays.length > 0) markers.push(`<span class="marker marker-bday" title="${escapeHtml(birthdays.map((item) => `${item.name}: ${item.ageLabel}`).join(', '))}"></span>`);
 
   const ariaParts = [formatLongWithDay(date)];
   if (almanacEntries.length > 0) {
@@ -1289,6 +1735,7 @@ function calendarCellTemplate(date, isOutside, today) {
     }).join(', '));
   }
   if (stats.total > 0) ariaParts.push(`${stats.total} görevden ${stats.done} tanesi tamamlandı`);
+  if (birthdays.length > 0) ariaParts.push(birthdays.map((item) => `${item.name} doğum günü, ${item.ageLabel}`).join(', '));
   if (mood) ariaParts.push(`Ruh hali: ${mood.label}`);
   if (goals.length > 0) ariaParts.push(`${goals.length} Top 3 hedefi`);
   if (hasNotes) ariaParts.push('Not var');
@@ -1298,26 +1745,37 @@ function calendarCellTemplate(date, isOutside, today) {
     ? `<span class="cal-goal-count">◎ ${goals.length}</span>`
     : '';
 
-  return `<button class="cal-cell${isOutside ? ' is-outside' : ''}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}${hasContent ? ' has-content' : ''}" type="button" data-action="open-day" data-date="${date}" aria-label="${escapeHtml(ariaParts.join('. '))}" aria-pressed="${isSelected}">
+  const barHeight = (task) => {
+    const base = task.priority === 'high' ? 86 : task.priority === 'low' ? 42 : 64;
+    return Math.min(100, base + (task.time ? 14 : 0));
+  };
+  const barContent = mode === 'bar'
+    ? `<span class="cal-bars" aria-hidden="true">${tasks.slice(0, 9).map((task) => `<span class="cal-bar cal-bar-${task.status} layer-${taskLayer(task)}" style="height:${barHeight(task)}%" title="${escapeHtml(task.text)}"></span>`).join('') || '<span class="cal-bars-empty"></span>'}</span>
+       ${stats.total > 0 ? `<span class="cal-count">${stats.total}</span>` : ''}`
+    : `${firstGoal ? `<span class="cal-goal">${firstGoal.done ? '×' : '•'} ${escapeHtml(firstGoal.text)}</span>` : ''}
+       ${stats.total > 0 ? `<span class="cal-count">${stats.done}/${stats.total} görev</span>` : ''}`;
+
+  return `<button class="cal-cell${isOutside ? ' is-outside' : ''}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}${hasContent ? ' has-content' : ''}" type="button" data-action="peek-day" data-date="${date}" aria-haspopup="dialog" aria-label="${escapeHtml(ariaParts.join('. '))}" aria-pressed="${isSelected}">
     <span class="cal-top">
       <span class="cal-num">${parsed.getDate()}</span>
-      ${mood ? `<span class="cal-mood" title="Ruh hali: ${mood.label}" aria-hidden="true">${mood.emoji}</span>` : ''}
+      <span class="cal-top-icons">
+        ${birthdays.length > 0 ? `<span class="cal-bday" title="${escapeHtml(birthdays.map((item) => `${item.name} · ${item.ageLabel}`).join(', '))}" aria-hidden="true">${icon('cake','cal-bday-ico')}</span>` : ''}
+        ${mood ? `<span class="cal-mood" title="Ruh hali: ${mood.label}" aria-hidden="true">${mood.emoji}</span>` : ''}
+      </span>
     </span>
     <span class="cal-wx" data-wx-cal="${date}" title="${escapeHtml(calendarWeatherTitle(date))}">${calendarWeatherTemplate(date)}</span>
-    <span class="cal-content">
-      ${firstGoal ? `<span class="cal-goal">${firstGoal.done ? '×' : '•'} ${escapeHtml(firstGoal.text)}</span>` : ''}
-      ${stats.total > 0 ? `<span class="cal-count">${stats.done}/${stats.total} görev</span>` : ''}
-    </span>
+    <span class="cal-content mode-${mode}">${barContent}</span>
     <span class="cal-markers" aria-hidden="true">${markers.join('')}${extraGoalBadge}</span>
   </button>`;
 }
 
 function selectedDayCardTemplate(date, today) {
   const day = getDay(date);
-  const stats = getDayStats(day);
+  const stats = getDayStats(day, date);
   const mood = moodFor(day.mood);
   const goals = day.top3.filter((goal) => goal.text.trim() !== '');
-  const tasks = sortTasks(day.tasks);
+  const tasks = sortTasks(getVisibleTasksForDate(date));
+  const birthdays = birthdaysForDate(date);
 
   return `<section class="sheet-card selected-day-card" data-card="selected-day">
     <div class="card-head">
@@ -1333,6 +1791,7 @@ function selectedDayCardTemplate(date, today) {
       <div class="mini-stat"><strong>${mood ? `<span aria-hidden="true">${mood.emoji}</span> ${mood.label}` : '—'}</strong><span>Ruh hali</span></div>
       <div class="mini-stat"><strong>${day.energy != null ? `${day.energy}/5` : '—'}</strong><span>Enerji</span></div>
     </div>
+    ${birthdays.length > 0 ? `<div class="selected-bdays">${birthdays.map((item) => `<span class="selected-bday">${icon('cake')} <b>${escapeHtml(item.name)}</b> · ${escapeHtml(item.ageLabel)}</span>`).join('')}</div>` : ''}
     ${goals.length > 0
       ? `<ul class="selected-goal-list">${goals.map((goal) => `<li class="${goal.done ? 'is-done' : ''}"><span class="mini-mark" aria-hidden="true">${goal.done ? '×' : '•'}</span><span>${escapeHtml(goal.text)}</span></li>`).join('')}</ul>`
       : '<p class="empty-hint">Bu gün için henüz Top 3 hedefi yok.</p>'}
@@ -1381,16 +1840,19 @@ function monthTemplate() {
 
   const firstDay = new Date(year, monthIndex, 1);
   const offset = (firstDay.getDay() + 6) % 7;
+  const masters = allRecurringMasters();
   const cells = Array.from({ length: 42 }, (_, index) => {
     const cellDate = new Date(year, monthIndex, 1 - offset + index);
     const cellStr = toDateStr(cellDate);
-    return calendarCellTemplate(cellStr, cellStr.slice(0, 7) !== monthKey, today);
+    return calendarCellTemplate(cellStr, cellStr.slice(0, 7) !== monthKey, today, masters);
   }).join('');
 
   const stats = getMonthStats(monthKey);
   const goals = state.monthGoals[monthKey] || [];
+  const mode = calendarMode();
 
   return `<div class="view-inner month-view">
+    ${layerBarTemplate()}
     <div class="view-toolbar month-toolbar">
       <div class="date-nav">
         <button class="icon-btn nav-arrow" type="button" data-action="prev-month" aria-label="Önceki ay" title="Önceki ay">${icon('chevron-left')}</button>
@@ -1408,6 +1870,14 @@ function monthTemplate() {
       </div>
     </div>
 
+    <div class="view-options-row">
+      <div class="segmented calendar-mode-toggle" role="group" aria-label="Aylık görünüm modu">
+        <button class="seg-btn${mode === 'text' ? ' is-active' : ''}" type="button" data-action="set-calendar-mode" data-mode="text" aria-pressed="${mode === 'text'}">${icon('book')} Metin</button>
+        <button class="seg-btn${mode === 'bar' ? ' is-active' : ''}" type="button" data-action="set-calendar-mode" data-mode="bar" aria-pressed="${mode === 'bar'}">${icon('bar-chart')} Çubuk</button>
+      </div>
+      <span class="view-options-hint">${icon('calendar')} Tek dokunuş: hızlı önizleme · çift dokunuş: günü aç</span>
+    </div>
+
     <div class="stat-strip" aria-label="Ay özeti">
       <div class="stat-card"><span class="stat-icon">${icon('clock')}</span><div><span class="stat-label">Planlanan görev</span><strong class="stat-value">${stats.total}</strong></div></div>
       <div class="stat-card"><span class="stat-icon stat-icon-done">${icon('check')}</span><div><span class="stat-label">Tamamlanan</span><strong class="stat-value">${stats.done}</strong></div></div>
@@ -1422,7 +1892,7 @@ function monthTemplate() {
           <span class="soft-chip calendar-today-chip">${icon('calendar')} Bugün: ${formatShortDate(today)}</span>
         </div>
         <div class="calendar-weekdays" aria-hidden="true">${WEEKDAYS_SHORT.map((dayName) => `<span>${dayName}</span>`).join('')}</div>
-        <div class="calendar-grid" role="group" aria-label="${monthLabel} günleri">${cells}</div>
+        <div class="calendar-grid mode-${mode}" role="group" aria-label="${monthLabel} günleri">${cells}</div>
         <div class="calendar-legend" aria-label="Takvim işaretleri">
           <span><i class="marker marker-done"></i> Tamamlanan</span>
           <span><i class="marker marker-todo"></i> Açık</span>
@@ -1431,6 +1901,7 @@ function monthTemplate() {
           <span><i class="marker marker-note"></i> Not</span>
           <span><i class="marker marker-alm-fi"></i> Finlandiya</span>
           <span><i class="marker marker-alm-tr"></i> Türkiye</span>
+          <span><i class="marker marker-bday"></i> Doğum günü</span>
           <span><span class="legend-mood" aria-hidden="true">🙂</span> Ruh hali</span>
         </div>
       </section>
@@ -1441,6 +1912,203 @@ function monthTemplate() {
       </aside>
     </div>
   </div>`;
+}
+
+/* ── Yıllık görünüm ve ısı haritası ───────────────────────── */
+
+function activityCountForDate(date, masters = null) {
+  const tasks = getVisibleTasksForDate(date, masters).filter((task) => task.status !== 'cancelled');
+  return tasks.length + birthdaysForDate(date).length;
+}
+
+function heatLevelForCount(count) {
+  if (count <= 0) return 0;
+  if (count === 1) return 1;
+  if (count <= 3) return 2;
+  return 3;
+}
+
+function yearMonthGridTemplate(year, monthIndex, today, masters) {
+  const firstDay = new Date(year, monthIndex, 1);
+  const offset = (firstDay.getDay() + 6) % 7;
+  const totalDays = new Date(year, monthIndex + 1, 0).getDate();
+  const cells = [];
+  for (let index = 0; index < offset; index += 1) cells.push('<span class="year-pad" aria-hidden="true"></span>');
+  let activeDays = 0;
+  for (let day = 1; day <= totalDays; day += 1) {
+    const dateStr = `${year}-${pad2(monthIndex + 1)}-${pad2(day)}`;
+    const tasks = getVisibleTasksForDate(dateStr, masters).filter((task) => task.status !== 'cancelled');
+    const birthdays = birthdaysForDate(dateStr);
+    const count = tasks.length + birthdays.length;
+    const level = heatLevelForCount(count);
+    if (count > 0) activeDays += 1;
+    const isToday = dateStr === today;
+    const isSelected = dateStr === selectedDate;
+    const ariaParts = [formatLongWithDay(dateStr)];
+    if (tasks.length > 0) ariaParts.push(`${tasks.length} görev`);
+    if (birthdays.length > 0) ariaParts.push(`${birthdays.map((item) => `${item.name} doğum günü, ${item.ageLabel}`).join(', ')}`);
+    if (count === 0) ariaParts.push('Boş gün');
+    const aria = ariaParts.join('. ');
+    cells.push(`<button class="year-day heat-${level}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}${birthdays.length > 0 ? ' has-bday' : ''}" type="button" data-action="open-day" data-date="${dateStr}" title="${escapeHtml(aria)}" aria-label="${escapeHtml(aria)}">
+      <span>${day}</span>${birthdays.length > 0 ? '<i class="year-bday-dot" aria-hidden="true"></i>' : ''}
+    </button>`);
+  }
+  return `<section class="year-month" data-month="${year}-${pad2(monthIndex + 1)}" aria-label="${MONTHS[monthIndex]} ${year}">
+    <header class="year-month-head"><h3>${MONTHS[monthIndex]}</h3><span>${activeDays} aktif</span></header>
+    <div class="year-weekdays" aria-hidden="true">${WEEKDAYS_SHORT.map((dayName) => `<span>${dayName[0]}</span>`).join('')}</div>
+    <div class="year-month-grid">${cells.join('')}</div>
+  </section>`;
+}
+
+function yearTemplate() {
+  const year = parseDateStr(selectedDate).getFullYear();
+  const today = todayStr();
+  const masters = allRecurringMasters();
+  const months = Array.from({ length: 12 }, (_, monthIndex) => yearMonthGridTemplate(year, monthIndex, today, masters)).join('');
+  let totalTasks = 0;
+  let activeDays = 0;
+  let totalDaysInYear = 0;
+  for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    totalDaysInYear += daysInMonth;
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dateStr = `${year}-${pad2(monthIndex + 1)}-${pad2(day)}`;
+      const count = activityCountForDate(dateStr, masters);
+      if (count > 0) activeDays += 1;
+      totalTasks += getVisibleTasksForDate(dateStr, masters).filter((task) => task.status !== 'cancelled').length;
+    }
+  }
+  const emptyDays = Math.max(0, totalDaysInYear - activeDays);
+
+  return `<div class="view-inner year-view">
+    ${layerBarTemplate()}
+    <div class="view-toolbar year-toolbar">
+      <div class="date-nav">
+        <button class="icon-btn nav-arrow" type="button" data-action="prev-year" aria-label="Önceki yıl" title="Önceki yıl">${icon('chevron-left')}</button>
+        <div class="date-heading">
+          <p class="overline">Yıllık Takvim</p>
+          <h2 class="date-title">${year}</h2>
+          <p class="date-sub">${activeDays} aktif gün · ${emptyDays} boş gün · ${totalTasks} görev</p>
+        </div>
+        <button class="icon-btn nav-arrow" type="button" data-action="next-year" aria-label="Sonraki yıl" title="Sonraki yıl">${icon('chevron-right')}</button>
+        <button class="btn btn-soft btn-today" type="button" data-action="go-this-year">Bu Yıl</button>
+      </div>
+      <div class="toolbar-actions">
+        ${dateJumpTemplate(selectedDate)}
+        <button class="btn btn-primary" type="button" data-action="new-task" data-date="${selectedDate}">${icon('plus')} <span>Görev Ekle</span></button>
+      </div>
+    </div>
+
+    <div class="year-legend" aria-label="Isı haritası yoğunluk seviyeleri">
+      <span class="year-legend-title">Yoğunluk</span>
+      <span class="year-legend-item"><i class="year-swatch heat-0"></i> Boş</span>
+      <span class="year-legend-item"><i class="year-swatch heat-1"></i> Az (1)</span>
+      <span class="year-legend-item"><i class="year-swatch heat-2"></i> Orta (2–3)</span>
+      <span class="year-legend-item"><i class="year-swatch heat-3"></i> Yoğun (4+)</span>
+      <span class="year-legend-hint">${icon('sparkles')} Boş günleri kolayca bul; bir güne dokununca Günlük Sayfa açılır.</span>
+    </div>
+
+    <div class="year-grid" role="group" aria-label="${year} yılı ayları">${months}</div>
+  </div>`;
+}
+
+/* ── Aylık hızlı önizleme (quick-peek) ───────────────────── */
+
+function closeQuickPeek({ silent = false } = {}) {
+  const existing = document.getElementById('quick-peek');
+  if (existing) existing.remove();
+  if (quickPeekDate) {
+    document.querySelectorAll('.cal-cell.is-peeking').forEach((cell) => cell.classList.remove('is-peeking'));
+  }
+  quickPeekDate = '';
+  if (!silent) lastPeek = { date: '', at: 0 };
+}
+
+function quickPeekContentTemplate(date) {
+  const stats = getDayStats(getDay(date), date);
+  const tasks = sortTasks(getVisibleTasksForDate(date));
+  const goals = getDay(date).top3.filter((goal) => goal.text.trim() !== '');
+  const birthdays = birthdaysForDate(date);
+  const entries = isLayerVisible('holiday') ? getAlmanacForDate(date) : [];
+  const dayWx = weather.location && weather.forecast ? dayForecast(weather.forecast, date) : null;
+
+  let wxHtml = '<p class="qp-empty">Bu gün için hava bilgisi yok.</p>';
+  if (dayWx) {
+    const code = dayWx.isToday ? dayWx.currentCode : dayWx.code;
+    const info = describeWeather(code);
+    const temp = dayWx.isToday && dayWx.currentTemp !== null ? dayWx.currentTemp : dayWx.tMax;
+    wxHtml = `<div class="qp-wx">
+      <span class="qp-wx-ico" aria-hidden="true">${weatherIcon(code)}</span>
+      <div><strong>${roundTemp(temp)} · ${escapeHtml(info.label)}</strong><span>${roundTemp(dayWx.tMin)} / ${roundTemp(dayWx.tMax)} · Yağış ${dayWx.precipProb !== null ? `%${dayWx.precipProb}` : '—'}</span></div>
+    </div>`;
+  }
+
+  const holidayHtml = entries.length > 0
+    ? `<div class="qp-holidays">${entries.map((entry) => `<span class="qp-holiday qp-holiday-${entry.country.toLowerCase()}">${escapeHtml(entry.country)} · ${escapeHtml(entry.title)}</span>`).join('')}</div>`
+    : '<p class="qp-empty">Özel gün kaydı yok.</p>';
+
+  const taskHtml = tasks.length > 0
+    ? `<ul class="qp-task-list">${tasks.slice(0, 6).map((task) => `<li class="qp-task state-${task.status} layer-${taskLayer(task)}">
+        <span class="qp-task-mark" aria-hidden="true">${STATUSES[task.status] ? STATUSES[task.status].mark : '•'}</span>
+        <span class="qp-task-text">${task.time ? `<b>${task.time}</b> ` : ''}${escapeHtml(task.text)}</span>
+      </li>`).join('')}</ul>${tasks.length > 6 ? `<p class="qp-more">+ ${tasks.length - 6} etkinlik daha</p>` : ''}`
+    : '<p class="qp-empty">Bu gün için etkinlik yok.</p>';
+
+  return `<div class="quick-peek-head">
+      <div><p class="overline">Hızlı Önizleme</p><h3 id="quick-peek-title">${formatLongWithDay(date)}</h3></div>
+      <button class="icon-btn quick-peek-close" type="button" data-action="close-quick-peek" aria-label="Önizlemeyi kapat" title="Kapat">${icon('x')}</button>
+    </div>
+    <div class="quick-peek-body">
+      ${birthdays.length > 0 ? `<div class="qp-birthdays">${birthdays.map((item) => `<span class="qp-birthday">${icon('cake')} <b>${escapeHtml(item.name)}</b> · ${escapeHtml(item.ageLabel)}</span>`).join('')}</div>` : ''}
+      <div class="quick-peek-section"><p class="qp-label">Hava Durumu</p>${wxHtml}</div>
+      <div class="quick-peek-section"><p class="qp-label">Özel Günler</p>${holidayHtml}</div>
+      <div class="quick-peek-section"><p class="qp-label">Etkinlikler <span>${stats.total > 0 ? `${stats.done}/${stats.total}` : tasks.length}</span></p>${goals.length > 0 ? `<div class="qp-goals">${goals.map((goal) => `<span class="qp-goal">${goal.done ? '×' : '•'} ${escapeHtml(goal.text)}</span>`).join('')}</div>` : ''}${taskHtml}</div>
+    </div>
+    <div class="quick-peek-foot">
+      <button class="btn btn-soft btn-sm" type="button" data-action="quick-peek-add" data-date="${date}">${icon('plus')} Görev Ekle</button>
+      <button class="btn btn-primary btn-sm" type="button" data-action="open-day" data-date="${date}">Günü Aç ${icon('arrow-right')}</button>
+    </div>`;
+}
+
+function renderQuickPeek(date, anchorEl = null) {
+  closeQuickPeek({ silent: true });
+  quickPeekDate = date;
+  const root = document.createElement('div');
+  root.id = 'quick-peek';
+  root.className = 'quick-peek';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'false');
+  root.setAttribute('aria-labelledby', 'quick-peek-title');
+  root.innerHTML = quickPeekContentTemplate(date);
+  document.body.appendChild(root);
+
+  const cell = anchorEl || document.querySelector(`.cal-cell[data-date="${date}"]`);
+  if (cell) cell.classList.add('is-peeking');
+  requestAnimationFrame(() => {
+    if (!root.isConnected) return;
+    if (window.innerWidth <= 600) {
+      root.style.left = '10px';
+      root.style.right = '10px';
+      root.style.bottom = '12px';
+      root.style.top = 'auto';
+      return;
+    }
+    const rect = cell ? cell.getBoundingClientRect() : null;
+    const box = root.getBoundingClientRect();
+    if (!rect) return;
+    let left = Math.min(Math.max(10, rect.left), Math.max(10, window.innerWidth - box.width - 10));
+    let top = rect.bottom + 8;
+    if (top + box.height > window.innerHeight - 10) top = Math.max(10, rect.top - box.height - 8);
+    root.style.left = `${Math.round(left)}px`;
+    root.style.top = `${Math.round(top)}px`;
+  });
+}
+
+function refreshQuickPeek() {
+  if (!quickPeekDate) return;
+  const root = document.getElementById('quick-peek');
+  if (!root || !root.isConnected) return;
+  root.innerHTML = quickPeekContentTemplate(quickPeekDate);
 }
 
 /* ── Almanak & Hava: günlük şerit, saatlik şerit, haftalık/aylık parçalar ── */
@@ -1529,7 +2197,8 @@ function inlineLocationPickerTemplate() {
 }
 
 function almanacWeatherStripTemplate(date) {
-  const entries = getAlmanacForDate(date);
+  const holidayVisible = isLayerVisible('holiday');
+  const entries = holidayVisible ? getAlmanacForDate(date) : [];
   const location = weather.location;
   const forecast = weather.forecast;
   const dayWx = forecast ? dayForecast(forecast, date) : null;
@@ -1537,7 +2206,7 @@ function almanacWeatherStripTemplate(date) {
 
   const badgesHtml = entries.length > 0
     ? entries.map(almanacBadgeTemplate).join('')
-    : '<span class="alm-none">Bu gün için özel gün kaydı yok.</span>';
+    : `<span class="alm-none">${holidayVisible ? 'Bu gün için özel gün kaydı yok.' : 'Tatiller katmanı gizli.'}</span>`;
 
   let summaryHtml = '';
   if (dayWx) {
@@ -1645,6 +2314,8 @@ function refreshWeatherUI({ preservePicker = true } = {}) {
     element.innerHTML = calendarWeatherTemplate(date);
     element.title = calendarWeatherTitle(date);
   });
+
+  refreshQuickPeek();
 }
 
 async function refreshWeather({ force = false, notify = false } = {}) {
@@ -2222,6 +2893,36 @@ function buildTimeOptions(selected) {
   return options.map((timeValue) => `<option value="${timeValue}"${timeValue === (selected || '') ? ' selected' : ''}>${timeValue || 'Saatsiz'}</option>`).join('');
 }
 
+function buildReminderOptions(selected) {
+  const current = normalizeReminder(selected);
+  return REMINDER_OPTIONS.map((option) => {
+    const value = option.value === null ? '' : String(option.value);
+    const selectedAttr = (current === null && option.value === null) || (current !== null && option.value === current) ? ' selected' : '';
+    return `<option value="${value}"${selectedAttr}>${escapeHtml(option.label)}</option>`;
+  }).join('');
+}
+
+function syncRecurrenceFields(form) {
+  if (!form) return;
+  const freq = form.querySelector('[name="recurrence-freq"]')?.value || 'none';
+  form.querySelectorAll('[data-rec-show]').forEach((element) => {
+    let show = freq !== 'none';
+    if (element.dataset.recShow === 'weekly') show = freq === 'weekly';
+    element.hidden = !show;
+  });
+  if (freq === 'weekly') {
+    const boxes = Array.from(form.querySelectorAll('[name="recurrence-weekday"]'));
+    if (boxes.length > 0 && !boxes.some((box) => box.checked)) {
+      const dateValue = form.querySelector('[name="date"]')?.value;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateValue || '')) {
+        const weekday = ((parseDateStr(dateValue).getDay() + 6) % 7) + 1;
+        const box = boxes.find((item) => Number(item.value) === weekday);
+        if (box) box.checked = true;
+      }
+    }
+  }
+}
+
 function openTaskModal({ date = selectedDate, taskId = null, time = undefined } = {}) {
   const editing = Boolean(taskId);
   const task = editing ? findTask(date, taskId) : null;
@@ -2232,6 +2933,18 @@ function openTaskModal({ date = selectedDate, taskId = null, time = undefined } 
   const formDate = date;
   const formTime = editing ? (task.time || '') : (time ?? '');
   const selectedPriority = editing ? task.priority : 'medium';
+  const selectedLayer = editing ? taskLayer(task) : 'personal';
+  const rec = editing ? task.recurrence : null;
+  const recFreq = rec ? rec.freq : 'none';
+  const recInterval = rec ? rec.interval : 1;
+  const startWeekday = ((parseDateStr(formDate).getDay() + 6) % 7) + 1;
+  const recWeekdays = rec && rec.freq === 'weekly' && rec.weekdays.length > 0 ? rec.weekdays : [startWeekday];
+  const recUntil = rec && rec.until ? rec.until : '';
+  const weekdayChecks = WEEKDAYS_SHORT.map((label, index) => {
+    const value = index + 1;
+    const checked = recWeekdays.includes(value);
+    return `<label class="weekday-check"><input type="checkbox" name="recurrence-weekday" value="${value}"${checked ? ' checked' : ''}><span>${label}</span></label>`;
+  }).join('');
 
   const body = `<form id="task-form" class="form-stack" data-mode="${editing ? 'edit' : 'new'}" data-original-date="${escapeHtml(formDate)}" data-task-id="${editing ? escapeHtml(task.id) : ''}" novalidate>
     <div class="field">
@@ -2249,6 +2962,16 @@ function openTaskModal({ date = selectedDate, taskId = null, time = undefined } 
         <select id="task-time" name="time">${buildTimeOptions(formTime)}</select>
       </div>
     </div>
+    <div class="form-row form-row-2">
+      <div class="field">
+        <label for="task-layer">Katman</label>
+        <select id="task-layer" name="layer">${TASK_LAYERS.map((key) => `<option value="${key}"${selectedLayer === key ? ' selected' : ''}>${escapeHtml(layerLabel(key))}</option>`).join('')}</select>
+      </div>
+      <div class="field">
+        <label for="task-reminder">Hatırlatıcı</label>
+        <select id="task-reminder" name="reminder">${buildReminderOptions(editing ? task.reminder : null)}</select>
+      </div>
+    </div>
     <fieldset class="field">
       <legend>Öncelik</legend>
       <div class="segmented priority-options">
@@ -2256,28 +2979,84 @@ function openTaskModal({ date = selectedDate, taskId = null, time = undefined } 
       </div>
     </fieldset>
     <div class="field">
+      <label for="task-location">Konum / toplantı bağlantısı <span class="label-hint">isteğe bağlı</span></label>
+      <input id="task-location" name="location" type="text" maxlength="300" placeholder="ör. Toplantı odası, https://meet.google.com/… veya telefon" value="${escapeHtml(editing ? task.location || '' : '')}" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="task-note">Not / erişim bilgisi <span class="label-hint">telefon + PIN yazabilirsin</span></label>
+      <textarea id="task-note" name="note" rows="2" maxlength="2000" placeholder="ör. Toplantı notu · Tel: +90 555 111 22 33 PIN: 1234" spellcheck="true">${escapeHtml(editing ? task.note || '' : '')}</textarea>
+    </div>
+    <div class="field">
       <label for="task-tags">Etiketler <span class="label-hint">virgül veya boşlukla ayır</span></label>
       <input id="task-tags" name="tags" type="text" maxlength="160" placeholder="ör. iş, sağlık, önemli" value="${escapeHtml(editing ? task.tags.join(', ') : '')}" autocomplete="off">
     </div>
+    <fieldset class="field recurrence-box">
+      <legend>Yineleme</legend>
+      <div class="form-row form-row-2">
+        <div class="field">
+          <label for="task-rec-freq">Tekrar sıklığı</label>
+          <select id="task-rec-freq" name="recurrence-freq">
+            <option value="none"${recFreq === 'none' ? ' selected' : ''}>Tekrarlanmaz</option>
+            ${['daily', 'weekly', 'monthly', 'yearly'].map((key) => `<option value="${key}"${recFreq === key ? ' selected' : ''}>${RECURRENCE_FREQ_LABELS[key]}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" data-rec-show="interval"${recFreq === 'none' ? ' hidden' : ''}>
+          <label for="task-rec-interval">Kaç birimde bir?</label>
+          <input id="task-rec-interval" name="recurrence-interval" type="number" min="1" max="99" value="${recInterval}" inputmode="numeric">
+        </div>
+      </div>
+      <div class="field recurrence-weekdays" data-rec-show="weekly"${recFreq === 'weekly' ? '' : ' hidden'}>
+        <span class="label-hint">Haftanın günleri</span>
+        <div class="weekday-check-row">${weekdayChecks}</div>
+      </div>
+      <div class="field" data-rec-show="until"${recFreq === 'none' ? ' hidden' : ''}>
+        <label for="task-rec-until">Bitiş tarihi <span class="label-hint">isteğe bağlı</span></label>
+        <input id="task-rec-until" name="recurrence-until" type="date" value="${escapeHtml(recUntil)}">
+      </div>
+      <p class="form-hint recurrence-hint" data-rec-show="hint"${recFreq === 'none' ? ' hidden' : ''}>Kural bu görevin tarihinden başlar; serideki diğer günlerde otomatik görünür.</p>
+    </fieldset>
     ${editing ? `<div class="field">
       <label for="task-status">Durum <span class="label-hint">bullet journal işareti</span></label>
       <select id="task-status" name="status">${STATUS_KEYS.map((key) => `<option value="${key}"${task.status === key ? ' selected' : ''}>${STATUSES[key].mark} ${STATUSES[key].label}</option>`).join('')}</select>
     </div>` : ''}
   </form>`;
 
-  const footer = `<div class="modal-foot-left">${editing ? `<button class="btn btn-danger-ghost" type="button" data-action="delete-task" data-date="${escapeHtml(formDate)}" data-task-id="${escapeHtml(task.id)}">${icon('trash')} Sil</button>` : ''}</div>
+  const footer = `<div class="modal-foot-left">${editing ? `<button class="btn btn-danger-ghost" type="button" data-action="delete-task" data-date="${escapeHtml(formDate)}" data-task-id="${escapeHtml(task.id)}">${icon('trash')} Sil</button>
+    <button class="btn btn-soft" type="button" data-action="share-task" data-date="${escapeHtml(formDate)}" data-task-id="${escapeHtml(task.id)}">${icon('share')} Paylaş</button>` : ''}</div>
     <div class="modal-foot-right">
       <button class="btn btn-soft" type="button" data-action="close-modal">Vazgeç</button>
       <button class="btn btn-primary" type="submit" form="task-form">${editing ? 'Değişiklikleri Kaydet' : 'Göreve Ekle'}</button>
     </div>`;
 
-  openModal({
+  const panel = openModal({
     overline: editing ? 'Görev Detayı' : 'Hızlı Planlama',
     title: editing ? 'Görevi Düzenle' : 'Yeni Görev',
-    size: 'md',
+    size: 'lg',
     className: 'task-modal',
     body,
     footer
+  });
+  syncRecurrenceFields(panel ? panel.querySelector('#task-form') : null);
+}
+
+function readRecurrenceFromForm(form, existing = null) {
+  const freq = form.querySelector('[name="recurrence-freq"]')?.value || 'none';
+  if (freq === 'none') return null;
+  const interval = Number(form.querySelector('[name="recurrence-interval"]')?.value || 1);
+  let weekdays = [];
+  if (freq === 'weekly') {
+    weekdays = Array.from(form.querySelectorAll('[name="recurrence-weekday"]:checked'))
+      .map((input) => Number(input.value))
+      .filter((value) => Number.isInteger(value) && value >= 1 && value <= 7);
+    if (weekdays.length === 0) {
+      const dateValue = form.querySelector('[name="date"]')?.value || selectedDate;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) weekdays = [((parseDateStr(dateValue).getDay() + 6) % 7) + 1];
+    }
+  }
+  const until = form.querySelector('[name="recurrence-until"]')?.value || null;
+  return normalizeRecurrence({
+    freq, interval, weekdays, until,
+    exdates: existing && existing.exdates ? existing.exdates : []
   });
 }
 
@@ -2310,13 +3089,22 @@ function submitTaskForm(form) {
   const timeValue = form.querySelector('[name="time"]')?.value || null;
   const priorityValue = form.querySelector('[name="priority"]:checked')?.value || 'medium';
   const tagsValue = uniqueTags(form.querySelector('[name="tags"]')?.value || '');
+  const layerValue = form.querySelector('[name="layer"]')?.value || 'personal';
+  const locationValue = String(form.querySelector('[name="location"]')?.value || '').trim().slice(0, 300);
+  const noteValue = String(form.querySelector('[name="note"]')?.value || '').slice(0, 2000);
+  const reminderValue = normalizeReminder(form.querySelector('[name="reminder"]')?.value);
 
   if (!editing) {
-    addTask(dateValue, { text: rawText, time: timeValue, priority: priorityValue, tags: tagsValue, status: 'todo' });
+    addTask(dateValue, {
+      text: rawText, time: timeValue, priority: priorityValue, tags: tagsValue, status: 'todo',
+      layer: layerValue, location: locationValue, note: noteValue,
+      recurrence: readRecurrenceFromForm(form, null), reminder: reminderValue
+    });
     selectedDate = dateValue;
     closeModal();
     paint();
     persist(0);
+    tickReminders();
     showToast('Görev eklendi.', 'success');
     return;
   }
@@ -2340,10 +3128,20 @@ function submitTaskForm(form) {
     removePendingMigratedCopies(task);
   }
 
+  const recurrenceValue = readRecurrenceFromForm(form, task.recurrence);
   task.text = rawText.slice(0, 400);
   task.priority = PRIORITIES[priorityValue] ? priorityValue : 'medium';
   task.time = timeValue;
   task.tags = tagsValue;
+  task.layer = TASK_LAYERS.includes(layerValue) ? layerValue : 'personal';
+  task.location = locationValue;
+  task.note = noteValue;
+  task.reminder = reminderValue;
+  task.recurrence = recurrenceValue;
+  if (recurrenceValue) {
+    task.recurrenceOriginId = null;
+    task.recurrenceOriginDate = null;
+  }
   task.status = STATUSES[statusValue] ? statusValue : 'todo';
   if (task.status === 'done') {
     if (oldStatus !== 'done' || !task.completedAt) task.completedAt = new Date().toISOString();
@@ -2356,7 +3154,315 @@ function submitTaskForm(form) {
   closeModal();
   paint();
   persist(0);
+  tickReminders();
   showToast('Görev güncellendi.', 'success');
+}
+
+/* ── Doğum günü yönetimi ──────────────────────────────────── */
+
+function openBirthdayModal() {
+  const currentYear = new Date().getFullYear();
+  const list = [...(state.birthdays || [])].sort((a, b) => a.birthDate.slice(5).localeCompare(b.birthDate.slice(5)));
+  const rows = list.length > 0
+    ? `<ul class="bday-list">${list.map((item) => {
+        const birthYear = Number(item.birthDate.slice(0, 4));
+        const age = Math.max(0, currentYear - birthYear);
+        return `<li class="bday-item">
+          <span class="bday-item-icon" aria-hidden="true">${icon('cake')}</span>
+          <div class="bday-item-body"><strong>${escapeHtml(item.name)}</strong><span>${formatFullDate(item.birthDate)} · ${age === 0 ? 'Bu yıl doğdu' : `${age} yaşında`}</span>${item.note ? `<small>${escapeHtml(item.note)}</small>` : ''}</div>
+          <button class="icon-btn goal-del" type="button" data-action="delete-birthday" data-id="${escapeHtml(item.id)}" title="Doğum gününü sil" aria-label="${escapeHtml(item.name)} doğum gününü sil">${icon('x')}</button>
+        </li>`;
+      }).join('')}</ul>`
+    : '<p class="empty-hint">Henüz doğum günü kaydı yok. Kişi adı ve doğum tarihini ekle; her yıl pasta ikonuyla hatırlansın.</p>';
+
+  openModal({
+    overline: 'Özel Modül',
+    title: 'Doğum Günleri',
+    size: 'lg',
+    className: 'birthday-modal',
+    body: `<p class="modal-lead">Doğum günleri her yıl otomatik tekrarlar; o yıl kaç yaşına girileceği hesaplanır ve pasta ikonuyla gösterilir.</p>
+      ${rows}
+      <form id="birthday-form" class="form-stack birthday-form" autocomplete="off">
+        <div class="form-row form-row-2">
+          <div class="field"><label for="bday-name">Kişi adı</label><input id="bday-name" name="name" type="text" maxlength="120" required placeholder="ör. Ayşe Yılmaz" data-autofocus autocomplete="off"></div>
+          <div class="field"><label for="bday-date">Doğum tarihi</label><input id="bday-date" name="birthDate" type="date" required></div>
+        </div>
+        <div class="field"><label for="bday-note">Not <span class="label-hint">isteğe bağlı</span></label><input id="bday-note" name="note" type="text" maxlength="300" placeholder="ör. Çiçek gönder" autocomplete="off"></div>
+      </form>`,
+    footer: `<div class="modal-foot-left"><button class="btn btn-soft" type="button" data-action="close-modal">Kapat</button></div>
+      <div class="modal-foot-right"><button class="btn btn-primary" type="submit" form="birthday-form">${icon('plus')} Doğum Günü Ekle</button></div>`
+  });
+}
+
+function submitBirthdayForm(form) {
+  const name = String(form.querySelector('[name="name"]')?.value || '').trim();
+  const birthDate = form.querySelector('[name="birthDate"]')?.value || '';
+  const note = String(form.querySelector('[name="note"]')?.value || '').trim().slice(0, 300);
+  if (!name) {
+    showToast('Kişi adı yaz.', 'info');
+    form.querySelector('[name="name"]')?.focus();
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+    showToast('Geçerli bir doğum tarihi seç.', 'info');
+    form.querySelector('[name="birthDate"]')?.focus();
+    return;
+  }
+  state.birthdays = Array.isArray(state.birthdays) ? state.birthdays : [];
+  state.birthdays.push({ id: makeId('bday'), name: name.slice(0, 120), birthDate, note });
+  closeModal();
+  paint();
+  persist(0);
+  showToast(`${name} için doğum günü eklendi.`, 'success');
+}
+
+function deleteBirthday(id) {
+  const before = (state.birthdays || []).length;
+  state.birthdays = (state.birthdays || []).filter((item) => item.id !== id);
+  if (state.birthdays.length === before) return;
+  closeModal({ restoreFocus: false });
+  paint();
+  persist(0);
+  openBirthdayModal();
+  showToast('Doğum günü silindi.', 'info');
+}
+
+/* ── Paylaşım, kopyalama ve hatırlatıcı denetimi ──────────── */
+
+async function copyFromButton(button) {
+  const value = button.dataset.copy || '';
+  if (!value) return;
+  const label = button.dataset.copyLabel || 'Kopyala';
+  const ok = await copyText(value);
+  if (ok) {
+    const prefix = label.replace(/\s*Kopyala\s*$/i, '').trim() || 'Bilgi';
+    showToast(`${prefix} kopyalandı.`, 'success');
+  } else {
+    showToast('Panoya kopyalanamadı.', 'error');
+  }
+}
+
+async function shareTask(date, taskId) {
+  const task = taskLookup(date, taskId);
+  if (!task) {
+    showToast('Paylaşılacak görev bulunamadı.', 'error');
+    return;
+  }
+  const payload = buildSharePayload(task, formatLongWithDay(date));
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: payload.title, text: payload.text, url: payload.url || undefined });
+      showToast('Etkinlik paylaşıldı.', 'success');
+      return;
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+    }
+  }
+  const copied = await copyText(payload.text);
+  showToast(copied ? 'Paylaşım desteklenmedi; etkinlik metni kopyalandı.' : 'Etkinlik paylaşılamadı.', copied ? 'info' : 'error');
+}
+
+function collectReminderEvents(now = new Date()) {
+  const masters = allRecurringMasters();
+  const today = toDateStr(now);
+  const start = addDays(today, -1);
+  const end = addDays(today, 14);
+  const list = [];
+  let cursor = start;
+  let guard = 0;
+  while (cursor <= end && guard < 20) {
+    for (const task of getTasksForDate(cursor, masters)) {
+      if (!task.time || task.status !== 'todo') continue;
+      if (normalizeReminder(task.reminder) === null) continue;
+      list.push({ key: task.id, id: task.id, date: cursor, time: task.time, title: task.text, reminder: task.reminder });
+    }
+    cursor = addDays(cursor, 1);
+    guard += 1;
+  }
+  return list;
+}
+
+function tickReminders() {
+  try {
+    const events = collectReminderEvents(new Date());
+    const result = processDueReminders(events, new Date(), reminderStore);
+    reminderStore = result.store;
+    saveReminderStore(reminderStore);
+    if (result.due.length === 0) return;
+    for (const item of result.due) {
+      const key = item.key;
+      if (!activeReminders.some((entry) => entry.key === key)) activeReminders.push({ ...item, key });
+      showNativeNotification('Kağıt Ajanda Pro', {
+        body: `${item.title} · ${item.date} ${item.time}`,
+        tag: key
+      });
+    }
+    refreshReminderSlot();
+    showToast(`Hatırlatıcı: ${result.due.map((item) => item.title).join(', ')}`, 'info');
+  } catch (error) {
+    console.warn('Hatırlatıcı denetimi başarısız:', error);
+  }
+}
+
+function tickCountdowns() {
+  const nodes = document.querySelectorAll('[data-countdown][data-date][data-time]');
+  for (const node of nodes) {
+    const at = buildEventDate(node.dataset.date, node.dataset.time);
+    if (!at) continue;
+    const ms = at.getTime() - Date.now();
+    node.textContent = formatCountdown(ms);
+    node.classList.toggle('is-soon', ms >= 0 && ms < 10 * 60000);
+    node.classList.toggle('is-now', ms <= 0 && ms > -60000);
+  }
+}
+
+function refreshCountdownBars() {
+  document.querySelectorAll('.countdown-bar').forEach((bar) => {
+    bar.outerHTML = countdownBarTemplate();
+  });
+}
+
+async function requestNotificationsFromUser() {
+  const result = await requestNotificationPermission();
+  if (result === 'granted') showToast('Tarayıcı bildirimleri açıldı.', 'success');
+  else if (result === 'denied') showToast('Bildirim izni reddedildi.', 'info');
+  else if (result === 'unsupported') showToast('Bu tarayıcı bildirimleri desteklemiyor.', 'info');
+  else showToast('Bildirim izni verilmedi.', 'info');
+  refreshCountdownBars();
+}
+
+function snoozeActiveReminder(key, minutes) {
+  reminderStore = snoozeReminder(reminderStore, key, minutes, new Date());
+  saveReminderStore(reminderStore);
+  activeReminders = activeReminders.filter((item) => item.key !== key);
+  refreshReminderSlot();
+  showToast(minutes >= 60 ? 'Hatırlatıcı 1 saat ertelendi.' : `Hatırlatıcı ${minutes} dakika ertelendi.`, 'info');
+}
+
+function dismissActiveReminder(key) {
+  activeReminders = activeReminders.filter((item) => item.key !== key);
+  refreshReminderSlot();
+}
+
+/* ── iCalendar (.ics) dışa/içe aktarma ───────────────────── */
+
+function icsEventFromTask(date, task) {
+  const conf = parseConferenceInfo(task);
+  const descriptionParts = [];
+  if (task.note) descriptionParts.push(task.note);
+  if (conf && conf.phone) descriptionParts.push(`Tel: ${conf.phone}${conf.pin ? ` PIN: ${conf.pin}` : ''}`);
+  if (task.tags.length > 0) descriptionParts.push(`#${task.tags.join(' #')}`);
+  return {
+    id: task.id,
+    date,
+    time: task.time,
+    allDay: !task.time,
+    text: task.text,
+    description: descriptionParts.join('\n'),
+    location: task.location || '',
+    url: conf && conf.url ? conf.url : '',
+    recurrence: task.recurrence ? { rule: task.recurrence, startDate: date } : null,
+    reminder: task.reminder,
+    categories: [layerLabel(taskLayer(task)), ...task.tags]
+  };
+}
+
+function gatherIcsEvents() {
+  const events = [];
+  for (const [date, day] of Object.entries(state.days)) {
+    if (!day || !Array.isArray(day.tasks)) continue;
+    for (const task of day.tasks) {
+      if (!task || !task.text) continue;
+      events.push(icsEventFromTask(date, task));
+    }
+  }
+  return events;
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function exportIcsFile() {
+  try {
+    const events = gatherIcsEvents();
+    if (events.length === 0) {
+      showToast('Dışa aktarılacak etkinlik yok.', 'info');
+      return;
+    }
+    const textValue = buildIcs(events, { calendarName: 'Kağıt Ajanda Pro' });
+    downloadBlob(new Blob([textValue], { type: 'text/calendar;charset=utf-8' }), `kagit-ajanda-${todayStr()}.ics`);
+    showToast(`${events.length} etkinlik .ics olarak indirildi.`, 'success');
+    closeModal({ restoreFocus: false });
+  } catch (error) {
+    console.error('ICS dışa aktarma hatası:', error);
+    showToast('iCalendar dosyası oluşturulamadı.', 'error');
+  }
+}
+
+async function handleImportIcsFile(file) {
+  try {
+    const content = await file.text();
+    const events = parseIcs(content);
+    closeModal({ restoreFocus: false });
+    const accepted = await confirmAction({
+      overline: 'iCalendar İçe Aktarma',
+      title: 'Etkinlikler ajandaya eklensin mi?',
+      message: `“${file.name}” dosyasında ${events.length} etkinlik bulundu. Etkinlikler mevcut günlere eklenir; mevcut kayıtların korunur.`,
+      confirmLabel: 'İçe Aktar',
+      cancelLabel: 'Vazgeç',
+      danger: false
+    });
+    if (!accepted) return;
+    let added = 0;
+    for (const event of events) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(event.date || '')) continue;
+      const noteParts = [];
+      if (event.description && event.description !== event.text) noteParts.push(event.description);
+      if (event.url && !String(event.location || '').includes(event.url) && !noteParts.join(' ').includes(event.url)) {
+        noteParts.push(event.url);
+      }
+      let layer = 'personal';
+      for (const category of event.categories || []) {
+        const folded = category.toLocaleLowerCase('tr-TR');
+        if (folded === 'iş' || folded === 'work') layer = 'work';
+        else if (folded === 'aile' || folded === 'family') layer = 'family';
+        else if (folded === 'kişisel' || folded === 'personal') layer = 'personal';
+      }
+      const tags = (event.categories || []).filter((category) => !['Kişisel', 'İş', 'Aile', 'personal', 'work', 'family'].includes(category));
+      const created = addTask(event.date, {
+        text: event.text, time: event.time, priority: 'medium', tags, status: 'todo',
+        layer, location: event.location, note: noteParts.join('\n'),
+        recurrence: event.recurrence, reminder: event.reminder
+      });
+      if (created) added += 1;
+    }
+    if (added === 0) {
+      showToast('İçe aktarılabilir etkinlik bulunamadı.', 'info');
+      return;
+    }
+    const firstDate = events.map((event) => event.date).filter(Boolean).sort()[0];
+    selectedDate = firstDate || todayStr();
+    currentView = 'day';
+    paint({ animate: true });
+    persist(0);
+    tickReminders();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    showToast(`${added} etkinlik iCalendar dosyasından eklendi.`, 'success');
+  } catch (error) {
+    console.error('ICS içe aktarma hatası:', error);
+    showToast(error && error.message ? error.message : 'iCalendar dosyası içe aktarılamadı.', 'error');
+  } finally {
+    if (els.importIcsFile) els.importIcsFile.value = '';
+  }
 }
 
 /* ── Yedekleme ve veri yönetimi ────────────────────────────── */
@@ -2366,6 +3472,7 @@ function openBackupModal() {
   const daysCount = Object.keys(state.days).length;
   const taskCount = Object.values(state.days).reduce((sum, day) => sum + day.tasks.length, 0);
   const goalCount = Object.values(state.monthGoals).reduce((sum, goals) => sum + goals.length, 0);
+  const birthdayCount = (state.birthdays || []).length;
   const lastSaved = info.updatedAt ? formatDateTime(info.updatedAt) : 'Henüz kayıt yok';
 
   openModal({
@@ -2382,7 +3489,8 @@ function openBackupModal() {
         <div><dt>Şema sürümü</dt><dd>v${info.schemaVersion}</dd></div>
         <div><dt>Kayıtlı gün</dt><dd>${daysCount}</dd></div>
         <div><dt>Görev / hedef</dt><dd>${taskCount} / ${goalCount}</dd></div>
-        <div class="span-2"><dt>Son kayıt</dt><dd>${escapeHtml(lastSaved)}</dd></div>
+        <div><dt>Doğum günü</dt><dd>${birthdayCount}</dd></div>
+        <div><dt>Son kayıt</dt><dd>${escapeHtml(lastSaved)}</dd></div>
       </dl>
       <div class="backup-grid">
         <button class="backup-action" type="button" data-action="export-backup">
@@ -2393,8 +3501,16 @@ function openBackupModal() {
           <span class="backup-action-icon">${icon('upload')}</span>
           <span class="backup-action-text"><strong>JSON Yedek Yükle</strong><small>Daha önce indirdiğin bir yedeği bu cihaza geri yükle.</small></span>
         </button>
+        <button class="backup-action backup-action-ics" type="button" data-action="export-ics">
+          <span class="backup-action-icon">${icon('calendar')}</span>
+          <span class="backup-action-text"><strong>iCalendar (.ics) Dışa Aktar</strong><small>Tüm etkinlik ve görevleri Google Takvim, Exchange veya Apple Takvim ile uyumlu .ics dosyası olarak indir.</small></span>
+        </button>
+        <button class="backup-action backup-action-ics" type="button" data-action="import-ics">
+          <span class="backup-action-icon">${icon('upload')}</span>
+          <span class="backup-action-text"><strong>iCalendar (.ics) İçe Aktar</strong><small>Google Takvim, Exchange veya Apple Takvim’den aldığın .ics dosyasındaki etkinlikleri ajandaya ekle.</small></span>
+        </button>
       </div>
-      <p class="form-hint">İçe aktarma, mevcut ajanda verilerinin yerine yedekteki verileri koyar. Yüklemeden önce onay istenir.</p>
+      <p class="form-hint">JSON içe aktarma mevcut verilerin yerine koyar; .ics içe aktarma mevcut kayıtları korur. Yüklemeden önce onay istenir.</p>
       <div class="backup-danger">
         <div><strong>Bu cihazdaki ajandayı sıfırla</strong><small>Tüm günler, görevler, notlar ve hedefler silinir.</small></div>
         <button class="btn btn-danger-ghost btn-sm" type="button" data-action="reset-data">${icon('trash')} Sıfırla</button>
@@ -2472,6 +3588,9 @@ async function resetAllData() {
   state = createEmptyState();
   selectedDate = todayStr();
   currentView = 'day';
+  reminderStore = { fired: {}, snoozed: {} };
+  saveReminderStore(reminderStore);
+  activeReminders = [];
   applyTheme('ivory', { persistChange: false });
   if (modalState) closeModal({ restoreFocus: false });
   paint({ animate: true });
@@ -2499,15 +3618,16 @@ function handleAction(element) {
     case 'go-today':
     case 'go-this-week':
     case 'go-this-month':
+    case 'go-this-year':
       selectedDate = todayStr();
       paint({ animate: true });
       break;
     case 'prev-week':
-      selectedDate = addDays(selectedDate, -7);
+      selectedDate = addDays(selectedDate, -weekSpan());
       paint({ animate: true });
       break;
     case 'next-week':
-      selectedDate = addDays(selectedDate, 7);
+      selectedDate = addDays(selectedDate, weekSpan());
       paint({ animate: true });
       break;
     case 'prev-month':
@@ -2518,21 +3638,86 @@ function handleAction(element) {
       selectedDate = addMonths(selectedDate, 1);
       paint({ animate: true });
       break;
+    case 'prev-year':
+      selectedDate = addYears(selectedDate, -1);
+      paint({ animate: true });
+      break;
+    case 'next-year':
+      selectedDate = addYears(selectedDate, 1);
+      paint({ animate: true });
+      break;
+    case 'set-week-span': {
+      const span = Number(element.dataset.span);
+      if (!WEEK_SPANS.includes(span)) break;
+      state.settings.weekSpan = span;
+      paint();
+      persist(0);
+      break;
+    }
+    case 'set-calendar-mode': {
+      const mode = element.dataset.mode === 'bar' ? 'bar' : 'text';
+      state.settings.calendarMode = mode;
+      paint();
+      persist(0);
+      break;
+    }
+    case 'toggle-layer': {
+      const layerKey = element.dataset.layer;
+      if (!LAYER_META[layerKey]) break;
+      const layers = state.settings.layers || {};
+      layers[layerKey] = layers[layerKey] === false;
+      state.settings.layers = layers;
+      commit(`${LAYER_META[layerKey].label} katmanı ${layers[layerKey] ? 'gösterildi' : 'gizlendi'}.`, 'info');
+      break;
+    }
+    case 'peek-day': {
+      const nowMs = Date.now();
+      if (lastPeek.date === date && nowMs - lastPeek.at < 380) {
+        lastPeek = { date: '', at: 0 };
+        selectedDate = date;
+        currentView = 'day';
+        paint({ animate: true });
+        window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+      } else {
+        lastPeek = { date, at: nowMs };
+        renderQuickPeek(date, element);
+      }
+      break;
+    }
+    case 'close-quick-peek':
+      closeQuickPeek();
+      break;
+    case 'quick-peek-add':
+      closeQuickPeek({ silent: true });
+      openTaskModal({ date });
+      break;
     case 'open-day':
+      closeQuickPeek({ silent: true });
       selectedDate = date;
       currentView = 'day';
       paint({ animate: true });
       window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
       break;
     case 'new-task':
+      closeQuickPeek({ silent: true });
       openTaskModal({ date });
       break;
     case 'add-at':
       openTaskModal({ date, time: element.dataset.time || '' });
       break;
-    case 'edit-task':
-      openTaskModal({ date, taskId });
+    case 'edit-task': {
+      let targetId = taskId;
+      if (!findTask(date, taskId)) {
+        const copy = materializeRecurringOccurrence(date, taskId);
+        if (copy) {
+          targetId = copy.id;
+          paint();
+          persist(0);
+        }
+      }
+      openTaskModal({ date, taskId: targetId });
       break;
+    }
     case 'delete-task':
       closeModal({ restoreFocus: false });
       deleteTask(date, taskId);
@@ -2566,6 +3751,27 @@ function handleAction(element) {
       break;
     case 'delete-month-goal':
       deleteMonthGoal(element.dataset.month, element.dataset.id);
+      break;
+    case 'open-birthday-modal':
+      openBirthdayModal();
+      break;
+    case 'delete-birthday':
+      deleteBirthday(element.dataset.id || '');
+      break;
+    case 'copy-text':
+      copyFromButton(element);
+      break;
+    case 'share-task':
+      shareTask(date, taskId);
+      break;
+    case 'request-notifications':
+      requestNotificationsFromUser();
+      break;
+    case 'snooze-reminder':
+      snoozeActiveReminder(element.dataset.key || '', Number(element.dataset.minutes) || 10);
+      break;
+    case 'dismiss-reminder':
+      dismissActiveReminder(element.dataset.key || '');
       break;
     case 'close-modal':
       closeModal();
@@ -2619,6 +3825,12 @@ function handleAction(element) {
     case 'import-backup':
       if (els.importFile) els.importFile.click();
       break;
+    case 'export-ics':
+      exportIcsFile();
+      break;
+    case 'import-ics':
+      if (els.importIcsFile) els.importIcsFile.click();
+      break;
     case 'reset-data':
       resetAllData();
       break;
@@ -2648,10 +3860,11 @@ function printTaskItem(task, withTime = true) {
 function buildDayPrintHtml(paper) {
   const date = selectedDate;
   const day = getDay(date);
-  const stats = getDayStats(day);
+  const stats = getDayStats(day, date);
   const mood = moodFor(day.mood);
-  const scheduled = sortTasks(day.tasks.filter((task) => task.time));
-  const unscheduled = sortTasks(day.tasks.filter((task) => !task.time));
+  const printTasks = getVisibleTasksForDate(date);
+  const scheduled = sortTasks(printTasks.filter((task) => task.time));
+  const unscheduled = sortTasks(printTasks.filter((task) => !task.time));
   const allTasks = [...scheduled, ...unscheduled];
   const goals = day.top3;
 
@@ -2720,10 +3933,10 @@ function buildWeekPrintHtml(paper) {
 
   const sections = days.map((date) => {
     const day = getDay(date);
-    const stats = getDayStats(day);
+    const stats = getDayStats(day, date);
     done += stats.done;
     total += stats.total;
-    const tasks = sortTasks(day.tasks);
+    const tasks = sortTasks(getVisibleTasksForDate(date));
     const goals = day.top3.filter((goal) => goal.text.trim() !== '');
     const mood = moodFor(day.mood);
     const hasAny = dayHasContent(day);
@@ -2879,6 +4092,12 @@ function handleDocumentClick(event) {
     return;
   }
 
+  if (quickPeekDate) {
+    const insidePeek = event.target.closest('#quick-peek');
+    const onPeekCell = event.target.closest('.cal-cell[data-action="peek-day"]');
+    if (!insidePeek && !onPeekCell) closeQuickPeek();
+  }
+
   const searchTag = event.target.closest('[data-search-tag]');
   if (searchTag) {
     event.preventDefault();
@@ -2939,6 +4158,11 @@ function handleDocumentChange(event) {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
 
+  if (target.matches('[name="recurrence-freq"]')) {
+    syncRecurrenceFields(target.closest('#task-form'));
+    return;
+  }
+
   if (target.matches('[data-date-jump]')) {
     const value = target.value;
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -2953,6 +4177,13 @@ function handleDocumentChange(event) {
   if (target.id === 'import-file') {
     const file = target.files && target.files[0];
     if (file) handleImportFile(file);
+    else target.value = '';
+    return;
+  }
+
+  if (target.id === 'import-ics-file') {
+    const file = target.files && target.files[0];
+    if (file) handleImportIcsFile(file);
     else target.value = '';
     return;
   }
@@ -2989,6 +4220,11 @@ function handleDocumentSubmit(event) {
   if (form.id === 'task-form') {
     event.preventDefault();
     submitTaskForm(form);
+    return;
+  }
+  if (form.id === 'birthday-form') {
+    event.preventDefault();
+    submitBirthdayForm(form);
     return;
   }
   if (form.id === 'wx-search-form') {
@@ -3092,6 +4328,12 @@ function handleKeydown(event) {
     return;
   }
 
+  if (event.key === 'Escape' && quickPeekDate) {
+    event.preventDefault();
+    closeQuickPeek();
+    return;
+  }
+
   if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     if (modalState && els.modalRoot.querySelector('.search-modal')) {
@@ -3123,6 +4365,46 @@ function registerServiceWorker() {
   });
 }
 
+function handleSwipeStart(event) {
+  if (!event.touches || event.touches.length !== 1) {
+    swipeState = null;
+    return;
+  }
+  const target = event.target;
+  if (target instanceof Element && target.closest('input,textarea,select,[contenteditable="true"],.quick-peek,.wx-hourly-track')) {
+    swipeState = null;
+    return;
+  }
+  const touch = event.touches[0];
+  const board = target instanceof Element ? target.closest('.week-board') : null;
+  swipeState = { x: touch.clientX, y: touch.clientY, at: Date.now(), view: currentView, board };
+}
+
+function handleSwipeEnd(event) {
+  if (!swipeState) return;
+  const start = swipeState;
+  swipeState = null;
+  const touch = event.changedTouches && event.changedTouches[0];
+  if (!touch) return;
+  const dx = touch.clientX - start.x;
+  const dy = touch.clientY - start.y;
+  const elapsed = Date.now() - start.at;
+  if (elapsed > 900 || Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+  if (start.board) {
+    const maxScroll = start.board.scrollWidth - start.board.clientWidth;
+    if (dx < 0 && start.board.scrollLeft < maxScroll - 4) return;
+    if (dx > 0 && start.board.scrollLeft > 4) return;
+  }
+  const direction = dx < 0 ? 1 : -1;
+  if (start.view === 'day') selectedDate = addDays(selectedDate, direction);
+  else if (start.view === 'week') selectedDate = addDays(selectedDate, direction * weekSpan());
+  else if (start.view === 'month') selectedDate = addMonths(selectedDate, direction);
+  else if (start.view === 'year') selectedDate = addYears(selectedDate, direction);
+  else return;
+  closeQuickPeek({ silent: true });
+  paint({ animate: true });
+}
+
 function bindEvents() {
   document.addEventListener('click', handleDocumentClick);
   document.addEventListener('input', handleDocumentInput);
@@ -3134,6 +4416,11 @@ function bindEvents() {
   document.addEventListener('dragover', handleDragOver);
   document.addEventListener('dragleave', handleDragLeave);
   document.addEventListener('drop', handleDrop);
+  if (els.bookPage) {
+    els.bookPage.addEventListener('touchstart', handleSwipeStart, { passive: true });
+    els.bookPage.addEventListener('touchend', handleSwipeEnd, { passive: true });
+  }
+  window.addEventListener('resize', () => closeQuickPeek({ silent: true }));
 
   const searchBtn = document.getElementById('btn-search');
   const backupBtn = document.getElementById('btn-backup');
@@ -3177,8 +4464,9 @@ async function init() {
 
   const params = new URLSearchParams(window.location.search);
   const requestedView = params.get('view');
-  if (['day', 'week', 'month'].includes(requestedView)) currentView = requestedView;
+  if (['day', 'week', 'month', 'year'].includes(requestedView)) currentView = requestedView;
   selectedDate = todayStr();
+  reminderStore = loadReminderStore();
 
   const savedWeatherLocation = loadSavedLocation();
   if (savedWeatherLocation) {
@@ -3207,6 +4495,10 @@ async function init() {
     setTimeout(() => els.loader.remove(), 420);
   }
   if (weather.location) refreshWeather({ notify: false });
+  tickCountdowns();
+  tickReminders();
+  window.setInterval(tickCountdowns, 1000);
+  window.setInterval(tickReminders, 15000);
   registerServiceWorker();
 }
 

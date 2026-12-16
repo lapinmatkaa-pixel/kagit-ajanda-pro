@@ -54,6 +54,11 @@
       "name": "Aylık Takvim",
       "short_name": "Aylık",
       "url": "./?view=month"
+    },
+    {
+      "name": "Yıllık Takvim",
+      "short_name": "Yıllık",
+      "url": "./?view=year"
     }
   ]
 }

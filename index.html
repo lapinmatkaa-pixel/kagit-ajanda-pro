@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Kağıt Ajanda Pro: tamamen çevrimdışı çalışan, kağıt dokulu kişisel ajanda. Günlük plan, haftalık bakış, aylık takvim, görevler, notlar ve yedekleme.">
+  <meta name="description" content="Kağıt Ajanda Pro: tamamen çevrimdışı çalışan, kağıt dokulu kişisel ajanda. Günlük, haftalık, aylık ve yıllık görünüm, katmanlar, doğum günleri, yineleme, hatırlatıcılar, almanak, hava durumu ve yedekleme.">
   <meta name="theme-color" content="#1b2c25">
   <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -61,6 +61,16 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></symbol>
     <symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 3s6 6.4 6 10.5a6 6 0 0 1-12 0C6 9.4 12 3 12 3Z"/></symbol>
     <symbol id="i-wind" viewBox="0 0 24 24"><path d="M3 8h10a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h8"/></symbol>
+    <symbol id="i-year" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 4v17M13 4v17M18 4v17M3 14h18"/></symbol>
+    <symbol id="i-bar-chart" viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 20v-6M12 20V6M17 20v-10"/></symbol>
+    <symbol id="i-cake" viewBox="0 0 24 24"><path d="M4 20h16v-6.5a2.5 2.5 0 0 0-2.5-2.5h-11A2.5 2.5 0 0 0 4 13.5V20Z"/><path d="M4 16.5c1.4 1.3 2.8 1.3 4 0 1.2 1.3 2.6 1.3 4 0 1.4 1.3 2.8 1.3 4 0 1.2 1.3 2.6 1.3 4 0"/><path d="M8 11V8M12 11V7M16 11V8M8 5.5h.01M12 4.5h.01M16 5.5h.01"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.6 3.5 9 8 7.2 10.4a13 13 0 0 0 6.4 6.4L16 15l4.5 2.4-.7 2.2a1.6 1.6 0 0 1-1.7 1.1C10.3 20 4 13.7 3.3 5.9a1.6 1.6 0 0 1 1.1-1.7l2.2-.7Z"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2.5"/><path d="m15 10 6-3v10l-6-3"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Z"/><path d="M10 20h4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="m17 2 3 3-3 3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/><path d="m7 22-3-3 3-3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></symbol>
   </svg>
 
   <!-- Açılış ekranı -->
@@ -120,6 +130,10 @@
             <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
             <span class="bookmark-label">Aylık</span>
           </button>
+          <button class="bookmark bookmark-year" type="button" data-nav="year">
+            <svg class="icon" aria-hidden="true"><use href="#i-year"></use></svg>
+            <span class="bookmark-label">Yıllık</span>
+          </button>
         </nav>
         <div class="nav-legend" aria-hidden="true">
           <span class="nav-legend-title">BuJo İşaretleri</span>
@@ -136,6 +150,7 @@
         <section class="view" id="view-day" data-view="day" aria-label="Günlük sayfa"></section>
         <section class="view" id="view-week" data-view="week" aria-label="Haftalık bakış" hidden></section>
         <section class="view" id="view-month" data-view="month" aria-label="Aylık takvim ve hedefler" hidden></section>
+        <section class="view" id="view-year" data-view="year" aria-label="Yıllık takvim ve ısı haritası" hidden></section>
       </main>
     </div>
 
@@ -158,6 +173,7 @@
   <div id="modal-root" class="modal-root" hidden></div>
   <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>
   <input type="file" id="import-file" accept="application/json,.json" hidden>
+  <input type="file" id="import-ics-file" accept=".ics,text/calendar" hidden>
 
   <!-- Yazdırma sayfası (ekranda gizli, @media print içinde görünür) -->
   <div id="print-root" class="print-root" aria-hidden="true"></div>
